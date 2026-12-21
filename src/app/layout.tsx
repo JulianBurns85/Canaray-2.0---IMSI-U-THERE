@@ -15,7 +15,7 @@ const geistMono = Geist_Mono({
 export const metadata: Metadata = {
   title: "Canary",
   description:
-    "Learn the cells around you and review scans that do not fit the neighbourhood.",
+    "Learn the cells at the home lab and review scans that do not fit.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

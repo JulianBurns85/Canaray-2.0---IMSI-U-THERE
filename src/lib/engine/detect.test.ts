@@ -18,7 +18,7 @@ function learnHome(count = 6): Baseline {
 }
 
 describe("canary detection", () => {
-  it("stays clear on the learned home neighbourhood", () => {
+  it("stays clear on the learned home lab sample", () => {
     const baseline = learnHome();
     assert.equal(baseline.ready, true);
     const assessment = assess(scenarioSnapshot("home", 8), baseline, scenarioSnapshot("home", 7), {

@@ -70,8 +70,45 @@ export type Baseline = {
   neighborCounts: number[];
 };
 
+export type FindingReview = "unexplained" | "travel" | "new-local-tower" | "expected";
+
 export type StoredFinding = Finding & {
   capturedAt: string;
   snapshotId: string;
   source: Snapshot["source"];
+  review: FindingReview;
+  placeName?: string;
+};
+
+export type WatchSource = "manual" | "registry";
+
+export type WatchEntry = {
+  id: number;
+  source: WatchSource;
+};
+
+export type WatchlistState = {
+  cells: WatchEntry[];
+  sites: WatchEntry[];
+};
+
+export type Place = {
+  id: string;
+  name: string;
+  baseline: Baseline;
+};
+
+export type PlaceBook = {
+  places: Place[];
+  activePlaceId: string;
+  travelMode: boolean;
+};
+
+export type TimelineScan = {
+  snapshot: Snapshot;
+  placeId: string;
+  placeName: string;
+  level: Level;
+  findingCodes: string[];
+  findingKeys: string[];
 };

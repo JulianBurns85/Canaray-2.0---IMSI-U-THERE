@@ -16,8 +16,6 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import {
   BASELINE_READY_AFTER,
-  cellKey,
-  emptyBaseline,
   isKnownCell,
   learn,
   lteSiteId,
@@ -26,14 +24,35 @@ import { assess, shouldLearn } from "@/lib/engine/detect";
 import { ImportError, parseObservationImport } from "@/lib/engine/parse";
 import type {
   Assessment,
-  Baseline,
-  Cell,
+  FindingReview,
   Level,
+  PlaceBook,
   Snapshot,
   StoredFinding,
-  Watchlist,
+  TimelineScan,
+  WatchlistState,
+  WatchSource,
 } from "@/lib/engine/types";
-import { emptyMemory, loadMemory, saveMemory } from "@/lib/monitor-store";
+import {
+  caseFile,
+  chartFromTimeline,
+  timeEvidence,
+  type Handover,
+  type SignalSample,
+} from "@/lib/evidence";
+import {
+  asWatchlist,
+  emptyMemory,
+  loadMemory,
+  saveMemory,
+  TIMELINE_LIMIT,
+  type MonitorMemory,
+} from "@/lib/monitor-store";
+import {
+  activePlace,
+  replaceActiveBaseline,
+  resolvePlace,
+} from "@/lib/places";
 import { bandLabel, cellLabel, signalPercent, signalQuality } from "@/lib/radio";
 import { loadRegistry, RELATED_PROJECTS, type RegistryCell } from "@/lib/related";
 import {
@@ -46,7 +65,7 @@ import {
 const LEVEL_COPY: Record<Level, { label: string; summary: string }> = {
   clear: {
     label: "Clear",
-    summary: "The current scan matches the neighbourhood Canary has learned.",
+    summary: "The current scan matches the place Canary has learned.",
   },
   watch: {
     label: "Watch",
@@ -54,12 +73,19 @@ const LEVEL_COPY: Record<Level, { label: string; summary: string }> = {
   },
   elevated: {
     label: "Elevated",
-    summary: "Several signs do not fit the learned neighbourhood. Review the evidence before treating this as settled.",
+    summary: "Several signs do not fit the learned place. Review the evidence before treating this as settled.",
   },
   alert: {
     label: "Alert",
     summary: "A watchlist match, a cipher problem, or a downgrade onto an unfamiliar cell. This is an indicator, not proof.",
   },
+};
+
+const REVIEW_COPY: Record<FindingReview, string> = {
+  unexplained: "Unexplained",
+  travel: "Travel",
+  "new-local-tower": "New local tower",
+  expected: "Expected",
 };
 
 function levelClass(level: Level): string {
@@ -82,24 +108,22 @@ function formatWhen(iso: string): string {
   }).format(date);
 }
 
-function operatorLabel(cell: Cell): string {
+function operatorLabel(cell: Snapshot["cells"][number]): string {
   if (cell.mcc === "505" && cell.mnc === "01") return "505-01 · Telstra";
   if (cell.mcc === "505" && cell.mnc === "02") return "505-02 · Optus";
   if (cell.mcc === "505" && cell.mnc === "03") return "505-03 · Vodafone";
   return `${cell.mcc}-${cell.mnc}`;
 }
 
-type SignalSample = {
-  at: string;
-  rsrp: number;
-  cellId: number;
-};
-
-type Handover = {
-  at: string;
-  from: string;
-  to: string;
-};
+function downloadJson(filename: string, value: unknown) {
+  const blob = new Blob([JSON.stringify(value, null, 2)], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.click();
+  URL.revokeObjectURL(url);
+}
 
 function SignalHistory({ samples }: { samples: SignalSample[] }) {
   if (samples.length < 2) {
@@ -118,6 +142,9 @@ function SignalHistory({ samples }: { samples: SignalSample[] }) {
       return `${x},${y}`;
     })
     .join(" ");
+  const handovers = samples
+    .map((sample, index) => ({ sample, index }))
+    .filter((item) => item.sample.handover);
 
   return (
     <div>
@@ -128,12 +155,30 @@ function SignalHistory({ samples }: { samples: SignalSample[] }) {
         preserveAspectRatio="none"
         className="block h-20 w-full text-amber-300"
         role="img"
-        aria-label="Serving signal history"
+        aria-label="Serving signal history with handover marks"
       >
+        {handovers.map(({ index }) => {
+          const x = (index / (samples.length - 1)) * width;
+          return (
+            <line
+              key={`handover-${index}`}
+              x1={x}
+              x2={x}
+              y1={0}
+              y2={height}
+              stroke="currentColor"
+              strokeOpacity="0.45"
+              strokeDasharray="3 3"
+            />
+          );
+        })}
         <polyline fill="none" stroke="currentColor" strokeWidth="2" points={points} />
       </svg>
       <p className="text-xs text-muted-foreground">
         Serving RSRP from {samples[0]?.rsrp} dBm to {samples[samples.length - 1]?.rsrp} dBm across the last {samples.length} scans.
+        {handovers.length > 0
+          ? ` Dashed marks show ${handovers.length} handover${handovers.length === 1 ? "" : "s"}.`
+          : " No handover in this stretch."}
       </p>
     </div>
   );
@@ -154,11 +199,17 @@ function sameFindingSet(history: StoredFinding[], findings: Assessment["findings
   return latestCodes === nextCodes;
 }
 
+function uniqueSnapshotId(snapshot: Snapshot, timeline: TimelineScan[]): string {
+  if (!timeline.some((scan) => scan.snapshot.id === snapshot.id)) return snapshot.id;
+  return `${snapshot.id}-${timeline.length + 1}`;
+}
+
 export function CanaryConsole() {
   const [ready, setReady] = useState(false);
-  const [baseline, setBaseline] = useState<Baseline>(emptyBaseline);
+  const [places, setPlaces] = useState<PlaceBook>(emptyMemory().places);
+  const [timeline, setTimeline] = useState<TimelineScan[]>([]);
   const [findings, setFindings] = useState<StoredFinding[]>([]);
-  const [watchlist, setWatchlist] = useState<Watchlist>({ cellIds: [], siteIds: [] });
+  const [watchlist, setWatchlist] = useState<WatchlistState>({ cells: [], sites: [] });
   const [scenario, setScenario] = useState<ScenarioId>("home");
   const [tick, setTick] = useState(0);
   const [playing, setPlaying] = useState(true);
@@ -175,59 +226,84 @@ export function CanaryConsole() {
   const [registryBusy, setRegistryBusy] = useState(false);
   const [signalHistory, setSignalHistory] = useState<SignalSample[]>([]);
   const [handovers, setHandovers] = useState<Handover[]>([]);
+  const [tab, setTab] = useState("status");
+  const [focusScanId, setFocusScanId] = useState<string | null>(null);
+  const [placeNameDraft, setPlaceNameDraft] = useState("Home lab");
 
-  const baselineRef = useRef(baseline);
+  const placesRef = useRef(places);
+  const timelineRef = useRef(timeline);
   const watchlistRef = useRef(watchlist);
   const findingsRef = useRef(findings);
   const previousRef = useRef<Snapshot | null>(null);
   const lastIngestedRef = useRef<string | null>(null);
+  const sessionRef = useRef("session");
 
-  function persist(next: { baseline: Baseline; findings: StoredFinding[]; watchlist: Watchlist }) {
+  const place = activePlace(places);
+  const baseline = place.baseline;
+
+  function persist(next: MonitorMemory) {
     saveMemory(next);
   }
 
-  function ingest(nextSnapshot: Snapshot) {
+  function currentMemory(overrides: Partial<MonitorMemory> = {}): MonitorMemory {
+    return {
+      places: overrides.places ?? placesRef.current,
+      timeline: overrides.timeline ?? timelineRef.current,
+      findings: overrides.findings ?? findingsRef.current,
+      watchlist: overrides.watchlist ?? watchlistRef.current,
+    };
+  }
+
+  function applyChart(nextTimeline: TimelineScan[]) {
+    const chart = chartFromTimeline(nextTimeline);
+    setSignalHistory(chart.samples);
+    setHandovers(chart.handovers);
+  }
+
+  function ingest(rawSnapshot: Snapshot) {
+    const nextSnapshot = {
+      ...rawSnapshot,
+      id: uniqueSnapshotId(rawSnapshot, timelineRef.current),
+    };
     if (lastIngestedRef.current === nextSnapshot.id) return;
     lastIngestedRef.current = nextSnapshot.id;
-    const currentBaseline = baselineRef.current;
+
+    const nextPlaces = resolvePlace(placesRef.current, nextSnapshot);
+    placesRef.current = nextPlaces;
+    setPlaces(nextPlaces);
+    setPlaceNameDraft(activePlace(nextPlaces).name);
+    const currentPlace = activePlace(nextPlaces);
+    const currentBaseline = currentPlace.baseline;
     const result = assess(
       nextSnapshot,
       currentBaseline,
       previousRef.current,
-      watchlistRef.current,
+      asWatchlist(watchlistRef.current),
     );
-    const previousServing = previousRef.current?.cells.find((cell) => cell.serving) ?? null;
     previousRef.current = nextSnapshot;
     setSnapshot(nextSnapshot);
     setAssessment(result);
 
-    if (result.serving?.rsrp !== undefined) {
-      const sample = {
-        at: nextSnapshot.capturedAt,
-        rsrp: result.serving.rsrp,
-        cellId: result.serving.cellId,
-      };
-      setSignalHistory((current) => [...current, sample].slice(-30));
-    }
-    if (previousServing && result.serving && cellKey(previousServing) !== cellKey(result.serving)) {
-      setHandovers((current) =>
-        [
-          {
-            at: nextSnapshot.capturedAt,
-            from: cellLabel(previousServing),
-            to: cellLabel(result.serving!),
-          },
-          ...current,
-        ].slice(0, 20),
-      );
-    }
-
     let nextBaseline = currentBaseline;
     if (nextSnapshot.cells.length > 0 && shouldLearn(result, currentBaseline)) {
       nextBaseline = learn(currentBaseline, nextSnapshot);
-      baselineRef.current = nextBaseline;
-      setBaseline(nextBaseline);
+      const learnedPlaces = replaceActiveBaseline(nextPlaces, nextBaseline);
+      placesRef.current = learnedPlaces;
+      setPlaces(learnedPlaces);
     }
+
+    const scan: TimelineScan = {
+      snapshot: nextSnapshot,
+      placeId: currentPlace.id,
+      placeName: currentPlace.name,
+      level: result.level,
+      findingCodes: result.findings.map((item) => item.code),
+      findingKeys: result.findings.flatMap((item) => (item.cellKey ? [item.cellKey] : [])),
+    };
+    const nextTimeline = [...timelineRef.current, scan].slice(-TIMELINE_LIMIT);
+    timelineRef.current = nextTimeline;
+    setTimeline(nextTimeline);
+    applyChart(nextTimeline);
 
     let nextFindings = findingsRef.current;
     if (result.findings.length > 0 && !sameFindingSet(nextFindings, result.findings)) {
@@ -236,28 +312,43 @@ export function CanaryConsole() {
         capturedAt: nextSnapshot.capturedAt,
         snapshotId: nextSnapshot.id,
         source: nextSnapshot.source,
+        review: "unexplained" as const,
+        placeName: currentPlace.name,
       }));
       nextFindings = [...stamped, ...nextFindings].slice(0, 100);
       findingsRef.current = nextFindings;
       setFindings(nextFindings);
     }
 
-    persist({
-      baseline: nextBaseline,
-      findings: nextFindings,
-      watchlist: watchlistRef.current,
-    });
+    persist(currentMemory({ findings: nextFindings, timeline: nextTimeline }));
   }
 
   useEffect(() => {
     const frame = window.requestAnimationFrame(() => {
+      sessionRef.current = `s${Date.now()}`;
       const memory = loadMemory();
-      baselineRef.current = memory.baseline;
+      placesRef.current = memory.places;
+      timelineRef.current = memory.timeline;
       findingsRef.current = memory.findings;
       watchlistRef.current = memory.watchlist;
-      setBaseline(memory.baseline);
+      setPlaces(memory.places);
+      setTimeline(memory.timeline);
       setFindings(memory.findings);
       setWatchlist(memory.watchlist);
+      setPlaceNameDraft(activePlace(memory.places).name);
+      const last = memory.timeline.at(-1);
+      if (last) {
+        setSnapshot(last.snapshot);
+        previousRef.current = last.snapshot;
+        const restored = assess(
+          last.snapshot,
+          activePlace(memory.places).baseline,
+          memory.timeline.at(-2)?.snapshot ?? null,
+          asWatchlist(memory.watchlist),
+        );
+        setAssessment(restored);
+      }
+      applyChart(memory.timeline);
       setReady(true);
     });
     return () => window.cancelAnimationFrame(frame);
@@ -265,7 +356,8 @@ export function CanaryConsole() {
 
   useEffect(() => {
     if (!ready || !playing || mode !== "sample") return;
-    ingest(scenarioSnapshot(scenario, tick));
+    const sample = scenarioSnapshot(scenario, tick);
+    ingest({ ...sample, id: `${sample.id}-${sessionRef.current}` });
     const timer = window.setInterval(() => {
       setTick((current) => current + 1);
     }, 2500);
@@ -282,9 +374,14 @@ export function CanaryConsole() {
     return Object.values(baseline.cells).filter((cell) => cell.seen >= 3).length;
   }, [baseline]);
 
-  function rescore(nextWatchlist: Watchlist) {
+  function rescore(nextWatchlist: WatchlistState) {
     if (!snapshot) return;
-    const result = assess(snapshot, baselineRef.current, previousRef.current, nextWatchlist);
+    const result = assess(
+      snapshot,
+      activePlace(placesRef.current).baseline,
+      previousRef.current,
+      asWatchlist(nextWatchlist),
+    );
     setAssessment(result);
     if (result.findings.length > 0 && !sameFindingSet(findingsRef.current, result.findings)) {
       const stamped = result.findings.map((item) => ({
@@ -292,15 +389,13 @@ export function CanaryConsole() {
         capturedAt: snapshot.capturedAt,
         snapshotId: `${snapshot.id}-watch`,
         source: snapshot.source,
+        review: "unexplained" as const,
+        placeName: activePlace(placesRef.current).name,
       }));
       const nextFindings = [...stamped, ...findingsRef.current].slice(0, 100);
       findingsRef.current = nextFindings;
       setFindings(nextFindings);
-      persist({
-        baseline: baselineRef.current,
-        findings: nextFindings,
-        watchlist: nextWatchlist,
-      });
+      persist(currentMemory({ findings: nextFindings, watchlist: nextWatchlist }));
     }
   }
 
@@ -312,29 +407,40 @@ export function CanaryConsole() {
     previousRef.current = snapshot;
   }
 
+  function updatePlaces(next: PlaceBook) {
+    placesRef.current = next;
+    setPlaces(next);
+    setPlaceNameDraft(activePlace(next).name);
+    persist(currentMemory({ places: next }));
+  }
+
   function resetMonitor() {
     const memory = emptyMemory();
     memory.watchlist = watchlist;
-    baselineRef.current = memory.baseline;
+    placesRef.current = memory.places;
+    timelineRef.current = [];
     findingsRef.current = [];
     previousRef.current = null;
     lastIngestedRef.current = null;
-    setBaseline(memory.baseline);
+    setPlaces(memory.places);
+    setTimeline([]);
     setFindings([]);
     setSnapshot(null);
     setAssessment(null);
     setSignalHistory([]);
     setHandovers([]);
+    setFocusScanId(null);
+    setPlaceNameDraft("Home lab");
     setMode("sample");
     setScenario("home");
     setTick(0);
     setPlaying(true);
-    persist({ baseline: memory.baseline, findings: [], watchlist });
+    persist(memory);
   }
 
-  function applyImport() {
+  function applyImport(raw = importText) {
     try {
-      const snapshots = parseObservationImport(importText);
+      const snapshots = parseObservationImport(raw);
       setImportError(null);
       setMode("import");
       setPlaying(false);
@@ -344,43 +450,59 @@ export function CanaryConsole() {
     }
   }
 
-  function addWatch(kind: "cellIds" | "siteIds", raw: string) {
+  function addWatch(kind: "cells" | "sites", raw: string, source: WatchSource = "manual") {
     const value = Number(raw);
     if (!Number.isInteger(value) || value < 0) {
       setWatchError("Enter a whole number.");
       return;
     }
-    if (watchlist[kind].includes(value)) {
+    if (watchlist[kind].some((entry) => entry.id === value)) {
       setWatchError("That identifier is already on the watchlist.");
       return;
     }
-    const next = { ...watchlist, [kind]: [...watchlist[kind], value] };
+    const next = { ...watchlist, [kind]: [...watchlist[kind], { id: value, source }] };
     watchlistRef.current = next;
     setWatchlist(next);
     setWatchError(null);
     setCellDraft("");
     setSiteDraft("");
-    persist({ baseline, findings, watchlist: next });
+    persist(currentMemory({ watchlist: next }));
     rescore(next);
   }
 
-  function removeWatch(kind: "cellIds" | "siteIds", value: number) {
-    const next = { ...watchlist, [kind]: watchlist[kind].filter((item) => item !== value) };
+  function removeWatch(kind: "cells" | "sites", value: number) {
+    const next = { ...watchlist, [kind]: watchlist[kind].filter((item) => item.id !== value) };
     watchlistRef.current = next;
     setWatchlist(next);
-    persist({ baseline, findings, watchlist: next });
+    persist(currentMemory({ watchlist: next }));
     rescore(next);
   }
 
-  function exportFindings() {
-    const blob = new Blob([JSON.stringify(findings, null, 2)], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = "canary-findings.json";
-    link.click();
-    URL.revokeObjectURL(url);
+  function reviewFinding(id: string, review: FindingReview) {
+    const nextFindings = findingsRef.current.map((item) =>
+      item.id === id ? { ...item, review } : item,
+    );
+    findingsRef.current = nextFindings;
+    setFindings(nextFindings);
+    persist(currentMemory({ findings: nextFindings }));
   }
+
+  function showScan(snapshotId: string) {
+    const scanId = snapshotId.endsWith("-watch") ? snapshotId.slice(0, -6) : snapshotId;
+    setFocusScanId(scanId);
+    setTab("timeline");
+  }
+
+  useEffect(() => {
+    if (tab !== "timeline" || !focusScanId) return;
+    const frame = window.requestAnimationFrame(() => {
+      document.getElementById(`scan-${focusScanId}`)?.scrollIntoView({
+        behavior: "smooth",
+        block: "center",
+      });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [tab, focusScanId]);
 
   if (!ready) {
     return (
@@ -398,7 +520,7 @@ export function CanaryConsole() {
             <p className="text-xs tracking-[0.22em] text-amber-300 uppercase">Canary</p>
             <h1 className="mt-1 text-2xl font-medium tracking-tight">Cell neighbourhood monitor</h1>
             <p className="mt-1 max-w-2xl text-sm text-muted-foreground">
-              Learns the cells that belong where you are, then explains scans that do not fit.
+              Learns the cells that belong at the home lab and any later place, then explains scans that do not fit.
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -415,14 +537,15 @@ export function CanaryConsole() {
       <main className="mx-auto flex w-full max-w-6xl flex-col gap-4 px-4 py-5">
         <div className="rounded-xl bg-amber-400/10 px-4 py-3 text-sm text-amber-100 ring-1 ring-amber-400/20">
           {mode === "sample"
-            ? "Sample radio data. This browser cannot read a phone baseband, so Canary is playing demonstration scans. Import a cell snapshot to score your own observations."
+            ? "Sample radio data for the home lab baseline. This browser cannot read a phone baseband, and these cell identities are not towers measured at the lab. Import a cell snapshot to score your own observations."
             : "Scoring imported observations. Sample playback is paused."}
         </div>
 
-        <Tabs defaultValue="status">
+        <Tabs value={tab} onValueChange={(value) => setTab(String(value))}>
           <TabsList className="h-auto w-full flex-wrap justify-start sm:w-fit">
             <TabsTrigger value="status">Status</TabsTrigger>
             <TabsTrigger value="cells">Cells</TabsTrigger>
+            <TabsTrigger value="timeline">Timeline</TabsTrigger>
             <TabsTrigger value="findings">Findings</TabsTrigger>
             <TabsTrigger value="watchlist">Watchlist</TabsTrigger>
             <TabsTrigger value="import">Import</TabsTrigger>
@@ -434,7 +557,7 @@ export function CanaryConsole() {
             <section className="grid gap-4 lg:grid-cols-[1.2fr_0.8fr]">
               <Card>
                 <CardHeader>
-                  <CardDescription>Current assessment</CardDescription>
+                  <CardDescription>Current assessment · {place.name}</CardDescription>
                   <CardTitle className="flex flex-wrap items-center gap-3 text-3xl">
                     <span className={`rounded-full px-3 py-1 text-base ring-1 ${levelClass(level)}`}>
                       {baseline.ready ? LEVEL_COPY[level].label : "Learning"}
@@ -445,7 +568,7 @@ export function CanaryConsole() {
                   <p className="text-muted-foreground">
                     {baseline.ready
                       ? LEVEL_COPY[level].summary
-                      : `Canary is learning this neighbourhood. ${learningLeft} more quiet scan${learningLeft === 1 ? "" : "s"} before it treats a new serving cell as unusual.`}
+                      : `Canary is learning ${place.name}. ${learningLeft} more quiet scan${learningLeft === 1 ? "" : "s"} before it treats a new serving cell as unusual.`}
                   </p>
                   {assessment?.findings[0] ? (
                     <div className="rounded-lg bg-muted/60 p-3">
@@ -467,8 +590,8 @@ export function CanaryConsole() {
                       <dd>{baseline.snapshotCount}</dd>
                     </div>
                     <div>
-                      <dt className="text-muted-foreground">Findings kept</dt>
-                      <dd>{findings.length}</dd>
+                      <dt className="text-muted-foreground">Saved scans</dt>
+                      <dd>{timeline.length}</dd>
                     </div>
                   </dl>
                 </CardContent>
@@ -541,8 +664,67 @@ export function CanaryConsole() {
 
             <Card>
               <CardHeader>
+                <CardTitle>Places</CardTitle>
+                <CardDescription>
+                  The first place is the home lab. Each place keeps its own baseline. Travel mode starts a new place when a scan matches none of the learned places. Scans here are sample or imported traces, not live lab readings. Phone location is not used.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="flex flex-col gap-4">
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    variant={places.travelMode ? "default" : "outline"}
+                    onClick={() => updatePlaces({ ...placesRef.current, travelMode: !placesRef.current.travelMode })}
+                  >
+                    {places.travelMode ? "Travel mode on" : "Travel mode off"}
+                  </Button>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {places.places.map((item) => (
+                    <Button
+                      key={item.id}
+                      variant={item.id === places.activePlaceId ? "default" : "outline"}
+                      onClick={() => updatePlaces({ ...placesRef.current, activePlaceId: item.id })}
+                    >
+                      {item.name}
+                      {item.baseline.ready ? "" : " · learning"}
+                    </Button>
+                  ))}
+                </div>
+                <form
+                  className="flex flex-col gap-2 sm:flex-row sm:items-end"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    const name = placeNameDraft.trim();
+                    if (!name) return;
+                    updatePlaces({
+                      ...placesRef.current,
+                      places: placesRef.current.places.map((item) =>
+                        item.id === placesRef.current.activePlaceId ? { ...item, name } : item,
+                      ),
+                    });
+                  }}
+                >
+                  <div className="flex-1">
+                    <Label htmlFor="place-name">Name for the active place</Label>
+                    <Input
+                      id="place-name"
+                      value={placeNameDraft}
+                      onChange={(event) => setPlaceNameDraft(event.target.value)}
+                    />
+                  </div>
+                  <Button type="submit" variant="outline">
+                    Save name
+                  </Button>
+                </form>
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardHeader>
                 <CardTitle>Serving signal</CardTitle>
-                <CardDescription>A short history of the attached cell’s RSRP, the way a cell monitor plots reception.</CardDescription>
+                <CardDescription>
+                  Serving RSRP from the saved scans. A dashed mark is a handover onto a different cell.
+                </CardDescription>
               </CardHeader>
               <CardContent>
                 <SignalHistory samples={signalHistory} />
@@ -553,7 +735,7 @@ export function CanaryConsole() {
               <CardHeader>
                 <CardTitle>Sample scenarios</CardTitle>
                 <CardDescription>
-                  Learn on the home neighbourhood first. Then play a change and watch the assessment.
+                  Learn the home lab from the sample trace first. Turn travel mode on before playing another neighbourhood.
                 </CardDescription>
               </CardHeader>
               <CardContent className="grid gap-3 md:grid-cols-2">
@@ -582,7 +764,7 @@ export function CanaryConsole() {
                 <CardTitle>Cells in the latest scan</CardTitle>
                 <CardDescription>
                   {snapshot
-                    ? `${snapshot.cells.length} cell${snapshot.cells.length === 1 ? "" : "s"} · ${formatWhen(snapshot.capturedAt)}`
+                    ? `${snapshot.cells.length} cell${snapshot.cells.length === 1 ? "" : "s"} · ${formatWhen(snapshot.capturedAt)} · ${place.name}`
                     : "No scan yet."}
                 </CardDescription>
               </CardHeader>
@@ -664,12 +846,12 @@ export function CanaryConsole() {
               <CardHeader>
                 <CardTitle>Serving-cell log</CardTitle>
                 <CardDescription>
-                  Each time the phone attaches to a different cell, the change is kept here for this session.
+                  Each time the phone attaches to a different cell, the change is kept with the saved scans.
                 </CardDescription>
               </CardHeader>
               <CardContent>
                 {handovers.length === 0 ? (
-                  <p className="text-sm text-muted-foreground">No serving-cell change in this session yet. Play Short walk to see a normal handover.</p>
+                  <p className="text-sm text-muted-foreground">No serving-cell change in the saved scans yet. Play Short walk to see a normal handover.</p>
                 ) : (
                   <ul className="flex flex-col gap-2 text-sm">
                     {handovers.map((item) => (
@@ -686,14 +868,73 @@ export function CanaryConsole() {
             </Card>
           </TabsContent>
 
+          <TabsContent value="timeline" className="mt-4">
+            <Card>
+              <CardHeader>
+                <CardTitle>Scan timeline</CardTitle>
+                <CardDescription>
+                  Every scored scan is kept here, including clear ones. The timeline survives a reload.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="flex flex-col gap-3">
+                {timeline.length === 0 ? (
+                  <p className="text-muted-foreground">No scans saved yet.</p>
+                ) : (
+                  [...timeline].reverse().map((scan) => {
+                    const servingCell = scan.snapshot.cells.find((cell) => cell.serving);
+                    const focused = focusScanId === scan.snapshot.id;
+                    return (
+                      <article
+                        key={scan.snapshot.id}
+                        id={`scan-${scan.snapshot.id}`}
+                        className={`rounded-xl border p-4 ${
+                          focused ? "border-amber-300/70 bg-amber-300/10" : "border-border"
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Badge className={levelClass(scan.level)}>{scan.level}</Badge>
+                          <span className="text-xs text-muted-foreground">{formatWhen(scan.snapshot.capturedAt)}</span>
+                          <span className="text-xs text-muted-foreground">{scan.placeName}</span>
+                          <span className="text-xs text-muted-foreground">
+                            {scan.snapshot.source === "sample" ? "Sample" : "Import"}
+                          </span>
+                        </div>
+                        <p className="mt-2 font-medium">
+                          {servingCell ? cellLabel(servingCell) : "No serving cell"}
+                        </p>
+                        <p className="mt-1 font-mono text-xs text-muted-foreground">{scan.snapshot.id}</p>
+                        {focused ? (
+                          <ul className="mt-3 flex flex-col gap-2 text-sm">
+                            {scan.snapshot.cells.map((cell) => (
+                              <li key={`${scan.snapshot.id}-${cell.rat}-${cell.cellId}`}>
+                                {cell.serving ? "Serving" : "Neighbour"} · {cell.rat} {cell.cellId}
+                                {cell.rsrp !== undefined ? ` · ${cell.rsrp} dBm` : ""}
+                              </li>
+                            ))}
+                          </ul>
+                        ) : null}
+                      </article>
+                    );
+                  })
+                )}
+              </CardContent>
+            </Card>
+          </TabsContent>
+
           <TabsContent value="findings" className="mt-4">
             <Card>
               <CardHeader className="flex-row items-start justify-between gap-3">
                 <div>
                   <CardTitle>Findings</CardTitle>
-                  <CardDescription>Changes worth reviewing. Clear scans are not stored.</CardDescription>
+                  <CardDescription>
+                    Changes worth reviewing. Mark a finding as expected, or leave it unexplained. Clear scans stay on the timeline.
+                  </CardDescription>
                 </div>
-                <Button variant="outline" onClick={exportFindings} disabled={findings.length === 0}>
+                <Button
+                  variant="outline"
+                  onClick={() => downloadJson("canary-findings.json", findings)}
+                  disabled={findings.length === 0}
+                >
                   Export
                 </Button>
               </CardHeader>
@@ -702,7 +943,7 @@ export function CanaryConsole() {
                   <div className="rounded-lg border border-dashed border-border px-4 py-8 text-center">
                     <p className="font-medium">No findings yet</p>
                     <p className="mt-1 text-sm text-muted-foreground">
-                      After the neighbourhood is learned, play “New strong cell” or import a scan that does not fit.
+                      After a place is learned, play “New strong cell” or import a scan that does not fit.
                     </p>
                   </div>
                 ) : (
@@ -710,10 +951,14 @@ export function CanaryConsole() {
                     <article key={item.id} className="rounded-xl border border-border p-4">
                       <div className="flex flex-wrap items-center gap-2">
                         <Badge className={levelClass(item.level)}>{item.level}</Badge>
+                        <Badge variant="outline">{REVIEW_COPY[item.review ?? "unexplained"]}</Badge>
                         <span className="text-xs text-muted-foreground">{formatWhen(item.capturedAt)}</span>
                         <span className="text-xs text-muted-foreground">
                           {item.source === "sample" ? "Sample" : "Import"}
                         </span>
+                        {item.placeName ? (
+                          <span className="text-xs text-muted-foreground">{item.placeName}</span>
+                        ) : null}
                       </div>
                       <h2 className="mt-2 font-medium">{item.title}</h2>
                       <p className="mt-1 text-sm text-muted-foreground">{item.detail}</p>
@@ -722,6 +967,36 @@ export function CanaryConsole() {
                           <li key={line}>{line}</li>
                         ))}
                       </ul>
+                      <ul className="mt-3 space-y-1 text-sm text-muted-foreground">
+                        {timeEvidence(timeline, item).map((line) => (
+                          <li key={line}>
+                            {line.replace(/\d{4}-\d{2}-\d{2}T[\d:.]+Z/g, (iso) => formatWhen(iso))}
+                          </li>
+                        ))}
+                      </ul>
+                      <div className="mt-3 flex flex-wrap gap-2">
+                        {(Object.keys(REVIEW_COPY) as FindingReview[]).map((review) => (
+                          <Button
+                            key={review}
+                            size="sm"
+                            variant={item.review === review ? "default" : "outline"}
+                            onClick={() => reviewFinding(item.id, review)}
+                          >
+                            {REVIEW_COPY[review]}
+                          </Button>
+                        ))}
+                      </div>
+                      <div className="mt-3 flex flex-wrap gap-2">
+                        <Button variant="outline" onClick={() => showScan(item.snapshotId)}>
+                          Show scan
+                        </Button>
+                        <Button
+                          variant="outline"
+                          onClick={() => downloadJson(`canary-case-${item.snapshotId}.json`, caseFile(item, timeline))}
+                        >
+                          Export case
+                        </Button>
+                      </div>
                     </article>
                   ))
                 )}
@@ -734,7 +1009,7 @@ export function CanaryConsole() {
               <CardHeader>
                 <CardTitle>Watchlist</CardTitle>
                 <CardDescription>
-                  Add a cell identity or an LTE site identity you already have reason to watch. A match raises an alert. The list starts empty.
+                  Add a cell identity or an LTE site identity you already have reason to watch. A match raises an alert. Each entry shows whether it was added by hand or from the CASTNET registry.
                 </CardDescription>
               </CardHeader>
               <CardContent className="flex flex-col gap-5">
@@ -743,7 +1018,7 @@ export function CanaryConsole() {
                     className="flex flex-col gap-2"
                     onSubmit={(event) => {
                       event.preventDefault();
-                      addWatch("cellIds", cellDraft);
+                      addWatch("cells", cellDraft);
                     }}
                   >
                     <Label htmlFor="cell-id">Cell identity</Label>
@@ -762,7 +1037,7 @@ export function CanaryConsole() {
                     className="flex flex-col gap-2"
                     onSubmit={(event) => {
                       event.preventDefault();
-                      addWatch("siteIds", siteDraft);
+                      addWatch("sites", siteDraft);
                     }}
                   >
                     <Label htmlFor="site-id">LTE site identity</Label>
@@ -786,20 +1061,22 @@ export function CanaryConsole() {
                       setRegistryBusy(true);
                       setRegistryNote(null);
                       void loadRegistry().then(({ cells, source }) => {
-                        const incoming = cells.map((cell) => cell.cid);
-                        const next = {
-                          ...watchlistRef.current,
-                          cellIds: [...new Set([...watchlistRef.current.cellIds, ...incoming])],
-                        };
+                        const current = watchlistRef.current;
+                        const existing = new Set(current.cells.map((entry) => entry.id));
+                        const added = cells
+                          .map((cell) => cell.cid)
+                          .filter((cid) => !existing.has(cid))
+                          .map((cid) => ({ id: cid, source: "registry" as const }));
+                        const next = { ...current, cells: [...current.cells, ...added] };
                         watchlistRef.current = next;
                         setWatchlist(next);
                         setRegistryCells(cells);
-                        persist({ baseline, findings, watchlist: next });
+                        persist(currentMemory({ watchlist: next }));
                         rescore(next);
                         setRegistryNote(
                           source === "live"
-                            ? `Added ${incoming.length} cell identities from the live CASTNET registry.`
-                            : `Added ${incoming.length} cell identities from the May 2026 registry snapshot. GitHub did not answer.`,
+                            ? `Added ${added.length} cell identities from the live CASTNET registry.`
+                            : `Added ${added.length} cell identities from the May 2026 registry snapshot. GitHub did not answer.`,
                         );
                         setRegistryBusy(false);
                       });
@@ -810,18 +1087,18 @@ export function CanaryConsole() {
                   {registryNote ? <p className="text-sm text-muted-foreground">{registryNote}</p> : null}
                 </div>
                 {watchError ? <p className="text-sm text-red-300">{watchError}</p> : null}
-                {watchlist.cellIds.length === 0 && watchlist.siteIds.length === 0 ? (
+                {watchlist.cells.length === 0 && watchlist.sites.length === 0 ? (
                   <p className="text-sm text-muted-foreground">Nothing on the watchlist.</p>
                 ) : (
                   <div className="flex flex-wrap gap-2">
-                    {watchlist.cellIds.map((id) => (
-                      <Button key={`cell-${id}`} variant="outline" onClick={() => removeWatch("cellIds", id)}>
-                        Cell {id} · Remove
+                    {watchlist.cells.map((entry) => (
+                      <Button key={`cell-${entry.id}`} variant="outline" onClick={() => removeWatch("cells", entry.id)}>
+                        Cell {entry.id} · {entry.source === "registry" ? "CASTNET registry" : "Added by hand"} · Remove
                       </Button>
                     ))}
-                    {watchlist.siteIds.map((id) => (
-                      <Button key={`site-${id}`} variant="outline" onClick={() => removeWatch("siteIds", id)}>
-                        Site {id} · Remove
+                    {watchlist.sites.map((entry) => (
+                      <Button key={`site-${entry.id}`} variant="outline" onClick={() => removeWatch("sites", entry.id)}>
+                        Site {entry.id} · {entry.source === "registry" ? "CASTNET registry" : "Added by hand"} · Remove
                       </Button>
                     ))}
                   </div>
@@ -835,10 +1112,26 @@ export function CanaryConsole() {
               <CardHeader>
                 <CardTitle>Import observations</CardTitle>
                 <CardDescription>
-                  Paste one snapshot, a list of snapshots, or an object with a snapshots list. Each snapshot needs one serving cell.
+                  Paste JSON, or choose a JSON file to load it. Then score the import. Each snapshot needs one serving cell.
                 </CardDescription>
               </CardHeader>
               <CardContent className="flex flex-col gap-3">
+                <div className="flex flex-col gap-2">
+                  <Label htmlFor="import-file">Import file</Label>
+                  <Input
+                    id="import-file"
+                    type="file"
+                    accept=".json,application/json"
+                    onChange={(event) => {
+                      const file = event.target.files?.[0];
+                      if (!file) return;
+                      void file.text().then((text) => {
+                        setImportText(text);
+                        setImportError(null);
+                      });
+                    }}
+                  />
+                </div>
                 <Textarea
                   value={importText}
                   onChange={(event) => setImportText(event.target.value)}
@@ -847,7 +1140,7 @@ export function CanaryConsole() {
                 />
                 {importError ? <p className="text-sm text-red-300">{importError}</p> : null}
                 <div className="flex flex-wrap gap-2">
-                  <Button onClick={applyImport}>Score import</Button>
+                  <Button onClick={() => applyImport()}>Score import</Button>
                   <Button
                     variant="outline"
                     onClick={() => {
@@ -876,13 +1169,16 @@ export function CanaryConsole() {
                   A phone collector would supply the same snapshot Canary scores here: serving and neighbour cells, plus optional baseband notes. This console is the judgment and review layer. The live view borrows the useful layout of a cell monitor such as NetMonster: serving cell first, neighbours beside it, band and signal quality, a short signal history, and a log of serving-cell changes.
                 </p>
                 <p>
-                  The first quiet scans become a baseline. A cell seen repeatedly is treated as part of the neighbourhood. After that, Canary looks for a new serving cell, a serving signal that stands apart from its neighbours and from the usual signal here, neighbours disappearing, a drop from LTE or 5G to 3G or 2G, an operator change while familiar cells remain, and baseband notes about identity requests or cipher changes.
+                  The first place is the home lab. Quiet scans become a baseline for the active place. A cell seen repeatedly is treated as part of that place. Until real lab scans are imported, those quiet scans are sample traces, and the sample cell identities are not towers measured at the lab. After that, Canary looks for a new serving cell, a serving signal that stands apart from its neighbours and from the usual signal here, neighbours disappearing, a drop from LTE or 5G to 3G or 2G, an operator change while familiar cells remain, and baseband notes about identity requests or cipher changes.
                 </p>
                 <p>
                   A strong signal alone is not treated as an attack. Standing near a real tower is loud. A tracking area alone is not treated as a match either, because many legitimate cells share one.
                 </p>
                 <p>
-                  Findings stay on this device in the browser. Canary does not transmit, jam, or change the phone’s radio. Use it only for networks and devices you are allowed to observe.
+                  Travel mode starts a new place when a scan matches none of the learned places, so a trip is learned instead of scored as a home-lab alert. Saved scans stay on this device, and a finding can be marked as travel, a new local tower, expected, or left unexplained.
+                </p>
+                <p>
+                  Findings and the scan timeline stay on this device in the browser. Canary does not transmit, jam, or change the phone’s radio. Use it only for networks and devices you are allowed to observe.
                 </p>
               </CardContent>
             </Card>

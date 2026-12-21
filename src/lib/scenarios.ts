@@ -1,6 +1,6 @@
 import type { Cell, Snapshot } from "./engine/types";
 
-export type ScenarioId = "home" | "walk" | "strong-cell" | "downgrade";
+export type ScenarioId = "home" | "walk" | "strong-cell" | "downgrade" | "away";
 
 export const SCENARIOS: {
   id: ScenarioId;
@@ -9,8 +9,8 @@ export const SCENARIOS: {
 }[] = [
   {
     id: "home",
-    name: "Home neighbourhood",
-    summary: "Stable LTE cells. Use this to learn a baseline.",
+    name: "Home lab",
+    summary: "Sample LTE cells for the home lab baseline. These identities are demonstration data, not towers measured at the lab.",
   },
   {
     id: "walk",
@@ -26,6 +26,11 @@ export const SCENARIOS: {
     id: "downgrade",
     name: "Sudden 2G downgrade",
     summary: "The serving radio falls from LTE to an unfamiliar GSM cell.",
+  },
+  {
+    id: "away",
+    name: "Another neighbourhood",
+    summary: "Sample cells from a different neighbourhood. Use this with travel mode to learn a second place.",
   },
 ];
 
@@ -105,6 +110,47 @@ export function scenarioSnapshot(scenario: ScenarioId, tick: number): Snapshot {
         },
       ],
     );
+  }
+
+  if (scenario === "away") {
+    return snapshot("away", tick, [
+      {
+        rat: "LTE",
+        mcc: "505",
+        mnc: "01",
+        area: 8801,
+        cellId: 22001001,
+        pci: 301,
+        channel: 2450,
+        rsrp: jitter(-90, tick, 1),
+        rsrq: -10,
+        serving: true,
+      },
+      {
+        rat: "LTE",
+        mcc: "505",
+        mnc: "01",
+        area: 8801,
+        cellId: 22001002,
+        pci: 302,
+        channel: 2450,
+        rsrp: jitter(-99, tick, 2),
+        rsrq: -11,
+        serving: false,
+      },
+      {
+        rat: "LTE",
+        mcc: "505",
+        mnc: "01",
+        area: 8801,
+        cellId: 22001501,
+        pci: 318,
+        channel: 2450,
+        rsrp: jitter(-104, tick, 3),
+        rsrq: -12,
+        serving: false,
+      },
+    ]);
   }
 
   if (scenario === "downgrade") {
