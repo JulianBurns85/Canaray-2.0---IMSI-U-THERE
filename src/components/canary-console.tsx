@@ -33,6 +33,7 @@ import type {
   Watchlist,
 } from "@/lib/engine/types";
 import { emptyMemory, loadMemory, saveMemory } from "@/lib/monitor-store";
+import { loadRegistry, RELATED_PROJECTS, type RegistryCell } from "@/lib/related";
 import {
   SAMPLE_IMPORT,
   SCENARIOS,
@@ -117,6 +118,9 @@ export function CanaryConsole() {
   const [cellDraft, setCellDraft] = useState("");
   const [siteDraft, setSiteDraft] = useState("");
   const [watchError, setWatchError] = useState<string | null>(null);
+  const [registryCells, setRegistryCells] = useState<RegistryCell[]>([]);
+  const [registryNote, setRegistryNote] = useState<string | null>(null);
+  const [registryBusy, setRegistryBusy] = useState(false);
 
   const baselineRef = useRef(baseline);
   const watchlistRef = useRef(watchlist);
@@ -345,6 +349,7 @@ export function CanaryConsole() {
             <TabsTrigger value="watchlist">Watchlist</TabsTrigger>
             <TabsTrigger value="import">Import</TabsTrigger>
             <TabsTrigger value="method">Method</TabsTrigger>
+            <TabsTrigger value="related">Related</TabsTrigger>
           </TabsList>
 
           <TabsContent value="status" className="mt-4 flex flex-col gap-4">
@@ -618,6 +623,37 @@ export function CanaryConsole() {
                     </div>
                   </form>
                 </div>
+                <div className="flex flex-col gap-2">
+                  <Button
+                    variant="outline"
+                    disabled={registryBusy}
+                    onClick={() => {
+                      setRegistryBusy(true);
+                      setRegistryNote(null);
+                      void loadRegistry().then(({ cells, source }) => {
+                        const incoming = cells.map((cell) => cell.cid);
+                        const next = {
+                          ...watchlistRef.current,
+                          cellIds: [...new Set([...watchlistRef.current.cellIds, ...incoming])],
+                        };
+                        watchlistRef.current = next;
+                        setWatchlist(next);
+                        setRegistryCells(cells);
+                        persist({ baseline, findings, watchlist: next });
+                        rescore(next);
+                        setRegistryNote(
+                          source === "live"
+                            ? `Added ${incoming.length} cell identities from the live CASTNET registry.`
+                            : `Added ${incoming.length} cell identities from the May 2026 registry snapshot. GitHub did not answer.`,
+                        );
+                        setRegistryBusy(false);
+                      });
+                    }}
+                  >
+                    {registryBusy ? "Reading registry…" : "Add CASTNET registry cells"}
+                  </Button>
+                  {registryNote ? <p className="text-sm text-muted-foreground">{registryNote}</p> : null}
+                </div>
                 {watchError ? <p className="text-sm text-red-300">{watchError}</p> : null}
                 {watchlist.cellIds.length === 0 && watchlist.siteIds.length === 0 ? (
                   <p className="text-sm text-muted-foreground">Nothing on the watchlist.</p>
@@ -693,6 +729,43 @@ export function CanaryConsole() {
                 <p>
                   Findings stay on this device in the browser. Canary does not transmit, jam, or change the phone’s radio. Use it only for networks and devices you are allowed to observe.
                 </p>
+              </CardContent>
+            </Card>
+          </TabsContent>
+
+          <TabsContent value="related" className="mt-4">
+            <Card>
+              <CardHeader>
+                <CardTitle>Related work</CardTitle>
+                <CardDescription>
+                  This console reviews one phone’s neighbourhood. The collection, the network, and the later forensic read live in these public repositories.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="flex flex-col gap-3">
+                {RELATED_PROJECTS.map((project) => (
+                  <a
+                    key={project.href}
+                    href={project.href}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="rounded-xl border border-border px-4 py-3 hover:bg-muted/50"
+                  >
+                    <p className="font-medium">{project.name}</p>
+                    <p className="mt-1 text-sm text-muted-foreground">{project.role}</p>
+                  </a>
+                ))}
+                {registryCells.length > 0 ? (
+                  <div className="rounded-xl border border-border px-4 py-3">
+                    <p className="font-medium">Registry cells now on the watchlist</p>
+                    <ul className="mt-2 space-y-1 text-sm text-muted-foreground">
+                      {registryCells.map((cell) => (
+                        <li key={cell.cid}>
+                          {cell.cid} · {cell.carrier} · {cell.region} · {cell.confidence}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : null}
               </CardContent>
             </Card>
           </TabsContent>

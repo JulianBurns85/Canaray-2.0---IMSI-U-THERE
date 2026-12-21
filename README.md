@@ -15,6 +15,16 @@ It reports indicators. It does not confirm a device, and it does not name a part
 
 A phone collector would feed the same snapshot format. The judgment stays in this console.
 
+## Related work
+
+These public repositories cover the rest of the same problem:
+
+- [Canary for GrapheneOS](https://github.com/JulianBurns85/canary) reads the phone’s cell list, and Shannon logs on Pixel hardware.
+- [CASTNET](https://github.com/JulianBurns85/CASTNET) collects reports from several nodes on a Raspberry Pi and shows them on a map.
+- [CASTNET registry](https://github.com/JulianBurns85/castnet-registry) is a public list of cell identities. The watchlist can add those identities. A match is the registry’s claim, not a new confirmation.
+- [Rayhunter threat analyzer](https://github.com/JulianBurns85/rayhunter-threat-analyzer) reviews Rayhunter captures after the fact.
+- [Rayhunter](https://github.com/JulianBurns85/rayhunter) is a fork of the EFF hotspot detector that records those captures.
+
 ## Sample scenarios
 
 1. **Home neighbourhood** — stable cells, used to learn the baseline
