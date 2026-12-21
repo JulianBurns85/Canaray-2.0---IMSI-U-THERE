@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test": "tsx --test src/lib/engine/detect.test.ts src/lib/related.test.ts"
+    "test": "tsx --test src/lib/engine/detect.test.ts src/lib/related.test.ts src/lib/radio.test.ts"
   },
   "dependencies": {
     "@base-ui/react": "^1.10.0",

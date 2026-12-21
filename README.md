@@ -12,6 +12,7 @@ It reports indicators. It does not confirm a device, and it does not name a part
 - Keeps findings in the browser
 - Accepts imported cell snapshots
 - Plays sample radio traces, because a browser cannot read a phone baseband
+- Shows the live neighbourhood the way a cell monitor does: band, signal quality, a short signal history, and a log of serving-cell changes
 
 A phone collector would feed the same snapshot format. The judgment stays in this console.
 
@@ -79,6 +80,10 @@ npm run dev
 npm test
 npm run build
 ```
+
+## Cell-monitor view
+
+The live view follows the useful parts of a phone cell monitor such as NetMonster: the serving cell first, neighbours beside it, band and channel, signal quality, a short history of the serving signal, and a log of handovers. Tower maps and band locking need a phone and a location source, so this console leaves those out.
 
 ## Limits
 

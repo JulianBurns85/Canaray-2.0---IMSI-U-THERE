@@ -16,6 +16,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import {
   BASELINE_READY_AFTER,
+  cellKey,
   emptyBaseline,
   isKnownCell,
   learn,
@@ -33,6 +34,7 @@ import type {
   Watchlist,
 } from "@/lib/engine/types";
 import { emptyMemory, loadMemory, saveMemory } from "@/lib/monitor-store";
+import { bandLabel, cellLabel, signalPercent, signalQuality } from "@/lib/radio";
 import { loadRegistry, RELATED_PROJECTS, type RegistryCell } from "@/lib/related";
 import {
   SAMPLE_IMPORT,
@@ -87,6 +89,56 @@ function operatorLabel(cell: Cell): string {
   return `${cell.mcc}-${cell.mnc}`;
 }
 
+type SignalSample = {
+  at: string;
+  rsrp: number;
+  cellId: number;
+};
+
+type Handover = {
+  at: string;
+  from: string;
+  to: string;
+};
+
+function SignalHistory({ samples }: { samples: SignalSample[] }) {
+  if (samples.length < 2) {
+    return <p className="text-sm text-muted-foreground">Signal history appears after a few scans.</p>;
+  }
+  const width = 280;
+  const height = 72;
+  const values = samples.map((sample) => sample.rsrp);
+  const min = Math.min(...values, -110);
+  const max = Math.max(...values, -60);
+  const span = Math.max(1, max - min);
+  const points = samples
+    .map((sample, index) => {
+      const x = (index / (samples.length - 1)) * width;
+      const y = height - ((sample.rsrp - min) / span) * (height - 8) - 4;
+      return `${x},${y}`;
+    })
+    .join(" ");
+
+  return (
+    <div>
+      <svg
+        viewBox={`0 0 ${width} ${height}`}
+        width="100%"
+        height="80"
+        preserveAspectRatio="none"
+        className="block h-20 w-full text-amber-300"
+        role="img"
+        aria-label="Serving signal history"
+      >
+        <polyline fill="none" stroke="currentColor" strokeWidth="2" points={points} />
+      </svg>
+      <p className="text-xs text-muted-foreground">
+        Serving RSRP from {samples[0]?.rsrp} dBm to {samples[samples.length - 1]?.rsrp} dBm across the last {samples.length} scans.
+      </p>
+    </div>
+  );
+}
+
 function sameFindingSet(history: StoredFinding[], findings: Assessment["findings"]): boolean {
   const latest = history[0];
   if (!latest) return false;
@@ -121,6 +173,8 @@ export function CanaryConsole() {
   const [registryCells, setRegistryCells] = useState<RegistryCell[]>([]);
   const [registryNote, setRegistryNote] = useState<string | null>(null);
   const [registryBusy, setRegistryBusy] = useState(false);
+  const [signalHistory, setSignalHistory] = useState<SignalSample[]>([]);
+  const [handovers, setHandovers] = useState<Handover[]>([]);
 
   const baselineRef = useRef(baseline);
   const watchlistRef = useRef(watchlist);
@@ -142,9 +196,31 @@ export function CanaryConsole() {
       previousRef.current,
       watchlistRef.current,
     );
+    const previousServing = previousRef.current?.cells.find((cell) => cell.serving) ?? null;
     previousRef.current = nextSnapshot;
     setSnapshot(nextSnapshot);
     setAssessment(result);
+
+    if (result.serving?.rsrp !== undefined) {
+      const sample = {
+        at: nextSnapshot.capturedAt,
+        rsrp: result.serving.rsrp,
+        cellId: result.serving.cellId,
+      };
+      setSignalHistory((current) => [...current, sample].slice(-30));
+    }
+    if (previousServing && result.serving && cellKey(previousServing) !== cellKey(result.serving)) {
+      setHandovers((current) =>
+        [
+          {
+            at: nextSnapshot.capturedAt,
+            from: cellLabel(previousServing),
+            to: cellLabel(result.serving!),
+          },
+          ...current,
+        ].slice(0, 20),
+      );
+    }
 
     let nextBaseline = currentBaseline;
     if (nextSnapshot.cells.length > 0 && shouldLearn(result, currentBaseline)) {
@@ -247,6 +323,8 @@ export function CanaryConsole() {
     setFindings([]);
     setSnapshot(null);
     setAssessment(null);
+    setSignalHistory([]);
+    setHandovers([]);
     setMode("sample");
     setScenario("home");
     setTick(0);
@@ -423,10 +501,25 @@ export function CanaryConsole() {
                         <dd className="font-mono">{serving.area}</dd>
                       </div>
                       <div>
-                        <dt className="text-muted-foreground">Signal</dt>
-                        <dd>{serving.rsrp !== undefined ? `${serving.rsrp} dBm` : "—"}</dd>
+                        <dt className="text-muted-foreground">Band</dt>
+                        <dd>{bandLabel(serving)}</dd>
                       </div>
                       <div>
+                        <dt className="text-muted-foreground">PCI</dt>
+                        <dd className="font-mono">{serving.pci ?? "—"}</dd>
+                      </div>
+                      <div>
+                        <dt className="text-muted-foreground">Signal</dt>
+                        <dd>
+                          {serving.rsrp !== undefined ? `${serving.rsrp} dBm` : "—"}
+                          {signalQuality(serving.rsrp) ? ` · ${signalQuality(serving.rsrp)}` : ""}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-muted-foreground">Quality</dt>
+                        <dd>{serving.rsrq !== undefined ? `${serving.rsrq} dB` : "—"}</dd>
+                      </div>
+                      <div className="col-span-2">
                         <dt className="text-muted-foreground">Known here</dt>
                         <dd>{baseline.ready ? (isKnownCell(baseline, serving) ? "Yes" : "No") : "Still learning"}</dd>
                       </div>
@@ -434,9 +527,27 @@ export function CanaryConsole() {
                   ) : (
                     <p className="text-muted-foreground">Start a sample or import a snapshot.</p>
                   )}
+                  {serving ? (
+                    <div className="mt-4 h-1.5 overflow-hidden rounded-full bg-muted">
+                      <div
+                        className="h-full rounded-full bg-amber-300"
+                        style={{ width: `${signalPercent(serving.rsrp)}%` }}
+                      />
+                    </div>
+                  ) : null}
                 </CardContent>
               </Card>
             </section>
+
+            <Card>
+              <CardHeader>
+                <CardTitle>Serving signal</CardTitle>
+                <CardDescription>A short history of the attached cell’s RSRP, the way a cell monitor plots reception.</CardDescription>
+              </CardHeader>
+              <CardContent>
+                <SignalHistory samples={signalHistory} />
+              </CardContent>
+            </Card>
 
             <Card>
               <CardHeader>
@@ -510,7 +621,26 @@ export function CanaryConsole() {
                           </div>
                           <div>
                             <dt className="text-muted-foreground">Signal</dt>
-                            <dd>{cell.rsrp !== undefined ? `${cell.rsrp} dBm` : "—"}</dd>
+                            <dd>
+                              {cell.rsrp !== undefined ? `${cell.rsrp} dBm` : "—"}
+                              {signalQuality(cell.rsrp) ? ` · ${signalQuality(cell.rsrp)}` : ""}
+                            </dd>
+                          </div>
+                          <div>
+                            <dt className="text-muted-foreground">Band</dt>
+                            <dd>{bandLabel(cell)}</dd>
+                          </div>
+                          <div>
+                            <dt className="text-muted-foreground">PCI</dt>
+                            <dd className="font-mono">{cell.pci ?? "—"}</dd>
+                          </div>
+                          <div>
+                            <dt className="text-muted-foreground">Channel</dt>
+                            <dd className="font-mono">{cell.channel ?? "—"}</dd>
+                          </div>
+                          <div>
+                            <dt className="text-muted-foreground">RSRQ</dt>
+                            <dd>{cell.rsrq !== undefined ? `${cell.rsrq} dB` : "—"}</dd>
                           </div>
                         </dl>
                       </li>
@@ -527,6 +657,31 @@ export function CanaryConsole() {
                     </ul>
                   </div>
                 ) : null}
+              </CardContent>
+            </Card>
+
+            <Card className="mt-4">
+              <CardHeader>
+                <CardTitle>Serving-cell log</CardTitle>
+                <CardDescription>
+                  Each time the phone attaches to a different cell, the change is kept here for this session.
+                </CardDescription>
+              </CardHeader>
+              <CardContent>
+                {handovers.length === 0 ? (
+                  <p className="text-sm text-muted-foreground">No serving-cell change in this session yet. Play Short walk to see a normal handover.</p>
+                ) : (
+                  <ul className="flex flex-col gap-2 text-sm">
+                    {handovers.map((item) => (
+                      <li key={`${item.at}-${item.from}-${item.to}`} className="rounded-lg border border-border px-3 py-2">
+                        <p className="font-medium">
+                          {item.from} → {item.to}
+                        </p>
+                        <p className="text-muted-foreground">{formatWhen(item.at)}</p>
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </CardContent>
             </Card>
           </TabsContent>
@@ -718,7 +873,7 @@ export function CanaryConsole() {
               </CardHeader>
               <CardContent className="space-y-3 text-sm leading-6 text-muted-foreground">
                 <p>
-                  A phone collector would supply the same snapshot Canary scores here: serving and neighbour cells, plus optional baseband notes. This console is the judgment and review layer.
+                  A phone collector would supply the same snapshot Canary scores here: serving and neighbour cells, plus optional baseband notes. This console is the judgment and review layer. The live view borrows the useful layout of a cell monitor such as NetMonster: serving cell first, neighbours beside it, band and signal quality, a short signal history, and a log of serving-cell changes.
                 </p>
                 <p>
                   The first quiet scans become a baseline. A cell seen repeatedly is treated as part of the neighbourhood. After that, Canary looks for a new serving cell, a serving signal that stands apart from its neighbours and from the usual signal here, neighbours disappearing, a drop from LTE or 5G to 3G or 2G, an operator change while familiar cells remain, and baseband notes about identity requests or cipher changes.

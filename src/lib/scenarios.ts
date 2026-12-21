@@ -115,6 +115,7 @@ export function scenarioSnapshot(scenario: ScenarioId, tick: number): Snapshot {
         mnc: "01",
         area: 4102,
         cellId: 4412,
+        channel: 1000,
         rsrp: jitter(-71, tick, 2),
         serving: true,
       },
