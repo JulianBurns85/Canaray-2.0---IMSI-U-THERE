@@ -1,0 +1,77 @@
+# Canary
+
+Canary watches the cellular neighbourhood a phone can see, learns which cells belong there, and keeps a reviewable record when a scan does not fit.
+
+It reports indicators. It does not confirm a device, and it does not name a party.
+
+## What this console does
+
+- Learns a baseline from quiet scans
+- Scores each new scan against that baseline
+- Explains every finding in plain language
+- Keeps findings in the browser
+- Accepts imported cell snapshots
+- Plays sample radio traces, because a browser cannot read a phone baseband
+
+A phone collector would feed the same snapshot format. The judgment stays in this console.
+
+## Sample scenarios
+
+1. **Home neighbourhood** — stable cells, used to learn the baseline
+2. **Short walk** — a normal handover onto a known neighbour
+3. **New strong cell** — an unfamiliar cell takes over, neighbours disappear, and a sample baseband note reports an identity request
+4. **Sudden 2G downgrade** — the serving radio falls from LTE to an unfamiliar GSM cell
+
+Learn on the home neighbourhood before judging the other scenarios.
+
+## Import format
+
+```json
+{
+  "snapshots": [
+    {
+      "capturedAt": "2026-12-21T12:00:00+11:00",
+      "cells": [
+        {
+          "rat": "LTE",
+          "mcc": "505",
+          "mnc": "01",
+          "area": 4102,
+          "cellId": 12034001,
+          "pci": 101,
+          "channel": 1300,
+          "rsrp": -93,
+          "rsrq": -10,
+          "serving": true
+        }
+      ],
+      "baseband": [
+        {
+          "kind": "identity-request",
+          "detail": "Identity request while a serving cell was present."
+        }
+      ]
+    }
+  ]
+}
+```
+
+`rat` is `NR`, `LTE`, `WCDMA`, or `GSM`. Baseband `kind` is `identity-request`, `cipher-downgrade`, `null-cipher`, or `note`.
+
+## Run locally
+
+```bash
+npm install
+npm run dev
+```
+
+```bash
+npm test
+npm run build
+```
+
+## Limits
+
+Canary does not transmit, jam, or change a radio. A strong signal, a new cell, or an identity request can also happen for ordinary reasons. Treat a finding as a reason to look closer.
+
+Use it only on devices and networks you are allowed to observe.
