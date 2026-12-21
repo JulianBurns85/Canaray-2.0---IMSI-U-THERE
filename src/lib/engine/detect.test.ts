@@ -88,6 +88,25 @@ describe("canary detection", () => {
     );
   });
 
+  it("does not treat a shared tracking area as a watchlist match", () => {
+    const baseline = learnHome();
+    const home = scenarioSnapshot("home", 2);
+    const sameArea = {
+      ...home,
+      cells: home.cells.map((cell) =>
+        cell.serving ? { ...cell, cellId: 12034999 } : cell,
+      ),
+    };
+    const assessment = assess(sameArea, baseline, home, {
+      cellIds: [12034001],
+      siteIds: [],
+    });
+    assert.equal(
+      assessment.findings.some((item) => item.code === "watchlist-cell"),
+      false,
+    );
+  });
+
   it("matches a watchlist cell", () => {
     const baseline = learnHome();
     const assessment = assess(scenarioSnapshot("home", 2), baseline, null, {
