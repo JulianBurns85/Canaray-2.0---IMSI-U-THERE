@@ -68,6 +68,29 @@ describe("canary detection", () => {
     assert.equal(assessment.level, "alert");
   });
 
+  it("drops the live badge after the first downgrade scan while the stored finding stays an alert", () => {
+    const baseline = learnHome();
+    const first = assess(
+      scenarioSnapshot("downgrade", 1),
+      baseline,
+      scenarioSnapshot("home", 7),
+      { cellIds: [], siteIds: [] },
+    );
+    const second = assess(
+      scenarioSnapshot("downgrade", 2),
+      baseline,
+      scenarioSnapshot("downgrade", 1),
+      { cellIds: [], siteIds: [] },
+    );
+    assert.equal(first.level, "alert");
+    assert.ok(first.findings.some((item) => item.code === "rat-downgrade" && item.level === "alert"));
+    assert.equal(
+      second.findings.some((item) => item.code === "rat-downgrade"),
+      false,
+    );
+    assert.equal(second.level, "elevated");
+  });
+
   it("does not treat a strong known cell as an alert by itself", () => {
     let baseline = learnHome();
     const close: Snapshot = {

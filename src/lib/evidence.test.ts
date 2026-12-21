@@ -65,6 +65,7 @@ describe("time evidence", () => {
       around.map((item) => item.snapshot.id),
       ["h1", "a0", "a1"],
     );
+    const serving = timeline[2].snapshot.cells.find((cell) => cell.serving)!;
     const finding: StoredFinding = {
       id: "a0:unknown-serving",
       code: "unknown-serving",
@@ -72,6 +73,7 @@ describe("time evidence", () => {
       title: "Serving cell is new",
       detail: "test",
       evidence: [],
+      cellKey: cellKey(serving),
       capturedAt: timeline[2].snapshot.capturedAt,
       snapshotId: "a0",
       source: "sample",
@@ -80,6 +82,9 @@ describe("time evidence", () => {
     const exported = caseFile(finding, timeline);
     assert.equal(exported.finding.review, "travel");
     assert.ok(exported.scans.length >= 1);
+    const evidence = exported.timeEvidence.join(" ");
+    assert.match(evidence, /2026-12-21T01:00:\d\d\.000Z/);
+    assert.doesNotMatch(evidence, /21 Dec/);
   });
 
   it("marks a handover on the signal history", () => {
