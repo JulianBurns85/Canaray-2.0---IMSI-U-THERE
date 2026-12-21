@@ -126,7 +126,7 @@ function parseSnapshot(value: unknown, index: number): Snapshot {
         ? value.id.trim()
         : `import-${index + 1}-${capturedAt}`,
     capturedAt,
-    source: "import",
+    source: value.source === "phone" ? "phone" : "import",
     cells,
     baseband: basebandRaw.map((event, eventIndex) => parseBaseband(event, eventIndex)),
   };

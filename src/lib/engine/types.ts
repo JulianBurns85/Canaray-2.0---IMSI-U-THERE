@@ -29,7 +29,7 @@ export type BasebandEvent = {
 export type Snapshot = {
   id: string;
   capturedAt: string;
-  source: "sample" | "import";
+  source: "sample" | "import" | "phone";
   cells: Cell[];
   baseband: BasebandEvent[];
 };

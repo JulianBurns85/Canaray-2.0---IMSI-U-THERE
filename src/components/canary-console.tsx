@@ -184,6 +184,12 @@ function SignalHistory({ samples }: { samples: SignalSample[] }) {
   );
 }
 
+function sourceLabel(source: Snapshot["source"]): string {
+  if (source === "sample") return "Sample";
+  if (source === "phone") return "Phone";
+  return "Import";
+}
+
 function sameFindingSet(history: StoredFinding[], findings: Assessment["findings"]): boolean {
   const latest = history[0];
   if (!latest) return false;
@@ -213,11 +219,13 @@ export function CanaryConsole() {
   const [scenario, setScenario] = useState<ScenarioId>("home");
   const [tick, setTick] = useState(0);
   const [playing, setPlaying] = useState(true);
-  const [mode, setMode] = useState<"sample" | "import">("sample");
+  const [mode, setMode] = useState<"sample" | "import" | "phone">("sample");
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [assessment, setAssessment] = useState<Assessment | null>(null);
   const [importText, setImportText] = useState(SAMPLE_IMPORT);
   const [importError, setImportError] = useState<string | null>(null);
+  const [collectNote, setCollectNote] = useState<string | null>(null);
+  const [collectBusy, setCollectBusy] = useState(false);
   const [cellDraft, setCellDraft] = useState("");
   const [siteDraft, setSiteDraft] = useState("");
   const [watchError, setWatchError] = useState<string | null>(null);
@@ -442,12 +450,38 @@ export function CanaryConsole() {
     try {
       const snapshots = parseObservationImport(raw);
       setImportError(null);
-      setMode("import");
+      setMode(snapshots.some((item) => item.source === "phone") ? "phone" : "import");
       setPlaying(false);
       for (const item of snapshots) ingest(item);
     } catch (error) {
       setImportError(error instanceof ImportError ? error.message : "The import could not be read.");
     }
+  }
+
+  function collectFromPhone() {
+    setCollectBusy(true);
+    setCollectNote(null);
+    setImportError(null);
+    void fetch("/api/collect")
+      .then(async (response) => {
+        const body = (await response.json()) as {
+          ok?: boolean;
+          reason?: string;
+          snapshots?: Snapshot[];
+        };
+        if (!body.ok || !body.snapshots) {
+          setCollectNote(body.reason ?? "The phone observations could not be read.");
+          return;
+        }
+        const text = JSON.stringify({ source: "phone", snapshots: body.snapshots }, null, 2);
+        setImportText(text);
+        applyImport(text);
+        setCollectNote(`Scored ${body.snapshots.length} phone observation${body.snapshots.length === 1 ? "" : "s"}.`);
+      })
+      .catch(() => {
+        setCollectNote("The collector did not answer.");
+      })
+      .finally(() => setCollectBusy(false));
   }
 
   function addWatch(kind: "cells" | "sites", raw: string, source: WatchSource = "manual") {
@@ -537,8 +571,10 @@ export function CanaryConsole() {
       <main className="mx-auto flex w-full max-w-6xl flex-col gap-4 px-4 py-5">
         <div className="rounded-xl bg-amber-400/10 px-4 py-3 text-sm text-amber-100 ring-1 ring-amber-400/20">
           {mode === "sample"
-            ? "Sample radio data for the home lab baseline. This browser cannot read a phone baseband, and these cell identities are not towers measured at the lab. Import a cell snapshot to score your own observations."
-            : "Scoring imported observations. Sample playback is paused."}
+            ? "Sample radio data for the home lab baseline. This browser cannot read a phone baseband, and these cell identities are not towers measured at the lab. Import a cell snapshot, or collect from a connected phone, to score real observations."
+            : mode === "phone"
+              ? "Scoring phone observations. Sample playback is paused."
+              : "Scoring imported observations. Sample playback is paused."}
         </div>
 
         <Tabs value={tab} onValueChange={(value) => setTab(String(value))}>
@@ -896,7 +932,7 @@ export function CanaryConsole() {
                           <span className="text-xs text-muted-foreground">{formatWhen(scan.snapshot.capturedAt)}</span>
                           <span className="text-xs text-muted-foreground">{scan.placeName}</span>
                           <span className="text-xs text-muted-foreground">
-                            {scan.snapshot.source === "sample" ? "Sample" : "Import"}
+                            {sourceLabel(scan.snapshot.source)}
                           </span>
                         </div>
                         <p className="mt-2 font-medium">
@@ -954,7 +990,7 @@ export function CanaryConsole() {
                         <Badge variant="outline">{REVIEW_COPY[item.review ?? "unexplained"]}</Badge>
                         <span className="text-xs text-muted-foreground">{formatWhen(item.capturedAt)}</span>
                         <span className="text-xs text-muted-foreground">
-                          {item.source === "sample" ? "Sample" : "Import"}
+                          {sourceLabel(item.source)}
                         </span>
                         {item.placeName ? (
                           <span className="text-xs text-muted-foreground">{item.placeName}</span>
@@ -1112,10 +1148,16 @@ export function CanaryConsole() {
               <CardHeader>
                 <CardTitle>Import observations</CardTitle>
                 <CardDescription>
-                  Paste JSON, or choose a JSON file to load it. Then score the import. Each snapshot needs one serving cell.
+                  Collect a read-only cell list from a phone connected over adb, paste JSON, or choose a JSON file. Then score it. Each snapshot needs one serving cell. The collector does not transmit or change the phone.
                 </CardDescription>
               </CardHeader>
               <CardContent className="flex flex-col gap-3">
+                <div className="flex flex-col gap-2">
+                  <Button variant="outline" onClick={collectFromPhone} disabled={collectBusy}>
+                    {collectBusy ? "Reading phone…" : "Collect from phone"}
+                  </Button>
+                  {collectNote ? <p className="text-sm text-muted-foreground">{collectNote}</p> : null}
+                </div>
                 <div className="flex flex-col gap-2">
                   <Label htmlFor="import-file">Import file</Label>
                   <Input
@@ -1166,7 +1208,7 @@ export function CanaryConsole() {
               </CardHeader>
               <CardContent className="space-y-3 text-sm leading-6 text-muted-foreground">
                 <p>
-                  A phone collector would supply the same snapshot Canary scores here: serving and neighbour cells, plus optional baseband notes. This console is the judgment and review layer. The live view borrows the useful layout of a cell monitor such as NetMonster: serving cell first, neighbours beside it, band and signal quality, a short signal history, and a log of serving-cell changes.
+                  The read-only collector supplies the same snapshot Canary scores here: serving and neighbour cells from the phone’s own cell list. Baseband notes stay optional, and this collector does not read Shannon logs. This console is the judgment and review layer. The live view borrows the useful layout of a cell monitor such as NetMonster: serving cell first, neighbours beside it, band and signal quality, a short signal history, and a log of serving-cell changes.
                 </p>
                 <p>
                   The first place is the home lab. Quiet scans become a baseline for the active place. A cell seen repeatedly is treated as part of that place. Until real lab scans are imported, those quiet scans are sample traces, and the sample cell identities are not towers measured at the lab. After that, Canary looks for a new serving cell, a serving signal that stands apart from its neighbours and from the usual signal here, neighbours disappearing, a drop from LTE or 5G to 3G or 2G, an operator change while familiar cells remain, and baseband notes about identity requests or cipher changes.

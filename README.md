@@ -15,10 +15,13 @@ It reports indicators. It does not confirm a device, and it does not name a part
 - Shows how long a new cell stayed, whether it returned, and whether the same change repeated
 - Exports a case file with the scans around a finding
 - Accepts pasted JSON or a JSON import file
+- Collects a read-only cell list from a phone connected over adb, when that phone and adb are available
 - Plays sample radio traces, because a browser cannot read a phone baseband
 - Shows the live neighbourhood the way a cell monitor does: band, signal quality, a short signal history, and handover marks
 
-A phone collector would feed the same snapshot format. The judgment stays in this console. Place matching uses the cells in the scan. It does not use phone location.
+The collector feeds the same snapshot format. The judgment stays in this console. Place matching uses the cells in the scan. It does not use phone location.
+
+The collector is read-only. It runs `adb shell dumpsys telephony.registry` and writes the serving and neighbour cells. It does not transmit, change the radio, program a SIM, or read Shannon baseband logs.
 
 The home place is Julian’s home lab. Until real cell scans from that lab are imported, the console learns from sample traces. Those sample cell identities are demonstration data, not towers measured at the lab.
 
@@ -77,6 +80,25 @@ Paste JSON, or choose a `.json` file and then score the import.
 ```
 
 `rat` is `NR`, `LTE`, `WCDMA`, or `GSM`. Baseband `kind` is `identity-request`, `cipher-downgrade`, `null-cipher`, or `note`.
+
+A collector file can set `"source": "phone"` on each snapshot. The console then labels those scans as Phone.
+
+## Collect from a phone
+
+The phone must be connected over adb, with USB debugging allowed. The collector only reads the cell list.
+
+```bash
+npm run collect -- --status
+npm run collect -- --out phone-scan.json
+```
+
+Then import `phone-scan.json` in the console, or use **Collect from phone** while the console is running on the same machine as adb.
+
+```bash
+npm run collect -- --from-dump collector/fixtures/telephony-registry.txt
+```
+
+That fixture is parser test data. Its cell identities are invented, and they are not home-lab measurements.
 
 ## Run locally
 

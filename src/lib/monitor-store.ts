@@ -68,7 +68,7 @@ function isSnapshot(value: unknown): value is Snapshot {
   return (
     typeof snapshot.id === "string" &&
     typeof snapshot.capturedAt === "string" &&
-    (snapshot.source === "sample" || snapshot.source === "import") &&
+    (snapshot.source === "sample" || snapshot.source === "import" || snapshot.source === "phone") &&
     Array.isArray(snapshot.cells) &&
     Array.isArray(snapshot.baseband)
   );
