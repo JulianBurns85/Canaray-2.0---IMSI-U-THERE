@@ -355,6 +355,10 @@ export function CanaryConsole() {
           asWatchlist(memory.watchlist),
         );
         setAssessment(restored);
+        if (last.snapshot.source === "phone" || last.snapshot.source === "import") {
+          setMode(last.snapshot.source);
+          setPlaying(false);
+        }
       }
       applyChart(memory.timeline);
       setReady(true);
@@ -442,7 +446,7 @@ export function CanaryConsole() {
     setMode("sample");
     setScenario("home");
     setTick(0);
-    setPlaying(true);
+    setPlaying(false);
     persist(memory);
   }
 
