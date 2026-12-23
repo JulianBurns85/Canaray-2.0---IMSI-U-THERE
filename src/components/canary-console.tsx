@@ -22,6 +22,7 @@ import {
 } from "@/lib/engine/baseline";
 import { assess, shouldLearn } from "@/lib/engine/detect";
 import { ImportError, parseObservationImport } from "@/lib/engine/parse";
+import { BASELINE_NOT_LOADED, homeLabBaselineLoaded, scoreHomeScan } from "@/lib/engine/score";
 import type {
   Assessment,
   FindingReview,
@@ -50,8 +51,10 @@ import {
 } from "@/lib/monitor-store";
 import {
   activePlace,
+  emptyPlaceBook,
   replaceActiveBaseline,
   resolvePlace,
+  setHomeLabLoaded,
 } from "@/lib/places";
 import { bandLabel, cellLabel, signalPercent, signalQuality } from "@/lib/radio";
 import { loadRegistry, RELATED_PROJECTS, type RegistryCell } from "@/lib/related";
@@ -450,12 +453,135 @@ export function CanaryConsole() {
     persist(memory);
   }
 
-  function applyImport(raw = importText) {
+  function publishScoredScan(rawSnapshot: Snapshot) {
+    const nextSnapshot = {
+      ...rawSnapshot,
+      id: uniqueSnapshotId(rawSnapshot, timelineRef.current),
+    };
+    const currentPlace = activePlace(placesRef.current);
+    const scored = scoreHomeScan(
+      nextSnapshot,
+      currentPlace,
+      previousRef.current,
+      asWatchlist(watchlistRef.current),
+    );
+    if (!scored.scored || !scored.assessment) {
+      setImportError(scored.reason ?? BASELINE_NOT_LOADED);
+      return false;
+    }
+
+    const learnedPlaces = replaceActiveBaseline(placesRef.current, scored.baseline);
+    placesRef.current = learnedPlaces;
+    setPlaces(learnedPlaces);
+    previousRef.current = nextSnapshot;
+    setSnapshot(nextSnapshot);
+    setAssessment(scored.assessment);
+
+    const scan: TimelineScan = {
+      snapshot: nextSnapshot,
+      placeId: currentPlace.id,
+      placeName: currentPlace.name,
+      level: scored.assessment.level,
+      findingCodes: scored.assessment.findings.map((item) => item.code),
+      findingKeys: scored.assessment.findings.flatMap((item) => (item.cellKey ? [item.cellKey] : [])),
+    };
+    const nextTimeline = [...timelineRef.current, scan].slice(-TIMELINE_LIMIT);
+    timelineRef.current = nextTimeline;
+    setTimeline(nextTimeline);
+    applyChart(nextTimeline);
+
+    let nextFindings = findingsRef.current;
+    if (
+      scored.assessment.findings.length > 0 &&
+      !sameFindingSet(nextFindings, scored.assessment.findings)
+    ) {
+      const stamped = scored.assessment.findings.map((item) => ({
+        ...item,
+        capturedAt: nextSnapshot.capturedAt,
+        snapshotId: nextSnapshot.id,
+        source: nextSnapshot.source,
+        review: "unexplained" as const,
+        placeName: currentPlace.name,
+      }));
+      nextFindings = [...stamped, ...nextFindings].slice(0, 100);
+      findingsRef.current = nextFindings;
+      setFindings(nextFindings);
+    }
+
+    persist(currentMemory({ findings: nextFindings, timeline: nextTimeline, places: learnedPlaces }));
+    return true;
+  }
+
+  function loadHomeLabBaseline(raw = importText) {
     try {
+      if (raw.trim() === SAMPLE_IMPORT.trim()) {
+        setImportError("The sample import is demonstration data. Load real home-lab scans.");
+        return;
+      }
       const snapshots = parseObservationImport(raw);
+      if (snapshots.some((snapshot) => snapshot.cells.some((cell) => cell.cellId === 12034001))) {
+        setImportError("The sample import is demonstration data. Load real home-lab scans.");
+        return;
+      }
       setImportError(null);
       setMode(snapshots.some((item) => item.source === "phone") ? "phone" : "import");
       setPlaying(false);
+
+      let book = placesRef.current;
+      const home = book.places.find((place) => place.id === "home");
+      if (!home) return;
+      if (home.labLoaded !== true) {
+        book = {
+          ...book,
+          activePlaceId: "home",
+          places: book.places.map((place) =>
+            place.id === "home" ? { ...place, baseline: emptyPlaceBook().places[0].baseline, labLoaded: false } : place,
+          ),
+        };
+        timelineRef.current = timelineRef.current.filter((scan) => scan.snapshot.source === "phone" || scan.snapshot.source === "import");
+        setTimeline(timelineRef.current);
+      }
+
+      let baseline = book.places.find((place) => place.id === "home")?.baseline ?? emptyPlaceBook().places[0].baseline;
+      for (const snapshot of snapshots) {
+        const assessment = assess(snapshot, baseline, null, asWatchlist(watchlistRef.current));
+        if (snapshot.cells.length > 0 && shouldLearn(assessment, baseline)) {
+          baseline = learn(baseline, snapshot);
+        }
+      }
+      book = replaceActiveBaseline({ ...book, activePlaceId: "home" }, baseline);
+      book = setHomeLabLoaded(book, baseline.ready);
+      placesRef.current = book;
+      setPlaces(book);
+      setPlaceNameDraft(activePlace(book).name);
+      setAssessment(null);
+      setSnapshot(null);
+      previousRef.current = null;
+      persist(currentMemory({ places: book, timeline: timelineRef.current }));
+      setImportError(null);
+    } catch (error) {
+      setImportError(error instanceof ImportError ? error.message : "The import could not be read.");
+    }
+  }
+
+  function applyImport(raw = importText) {
+    try {
+      const snapshots = parseObservationImport(raw);
+      const place = activePlace(placesRef.current);
+      if (place.id === "home" && !homeLabBaselineLoaded(place)) {
+        setImportError(BASELINE_NOT_LOADED);
+        setPlaying(false);
+        return;
+      }
+      setImportError(null);
+      setMode(snapshots.some((item) => item.source === "phone") ? "phone" : "import");
+      setPlaying(false);
+      if (place.id === "home") {
+        for (const item of snapshots) {
+          if (!publishScoredScan(item)) break;
+        }
+        return;
+      }
       for (const item of snapshots) ingest(item);
     } catch (error) {
       setImportError(error instanceof ImportError ? error.message : "The import could not be read.");
@@ -479,6 +605,12 @@ export function CanaryConsole() {
         }
         const text = JSON.stringify({ source: "phone", snapshots: body.snapshots }, null, 2);
         setImportText(text);
+        const place = activePlace(placesRef.current);
+        if (place.id === "home" && !homeLabBaselineLoaded(place)) {
+          setImportError(BASELINE_NOT_LOADED);
+          setCollectNote("The phone scan was left unscored.");
+          return;
+        }
         applyImport(text);
         setCollectNote(`Scored ${body.snapshots.length} phone observation${body.snapshots.length === 1 ? "" : "s"}.`);
       })
@@ -600,15 +732,25 @@ export function CanaryConsole() {
                   <CardDescription>Current assessment · {place.name}</CardDescription>
                   <CardTitle className="flex flex-wrap items-center gap-3 text-3xl">
                     <span className={`rounded-full px-3 py-1 text-base ring-1 ${levelClass(level)}`}>
-                      {baseline.ready ? LEVEL_COPY[level].label : "Learning"}
+                      {place.id === "home" && !homeLabBaselineLoaded(place)
+                        ? "Learning"
+                        : baseline.ready
+                          ? assessment
+                            ? LEVEL_COPY[level].label
+                            : "Baseline loaded"
+                          : "Learning"}
                     </span>
                   </CardTitle>
                 </CardHeader>
                 <CardContent className="flex flex-col gap-3">
                   <p className="text-muted-foreground">
-                    {baseline.ready
-                      ? LEVEL_COPY[level].summary
-                      : `Canary is learning ${place.name}. ${learningLeft} more quiet scan${learningLeft === 1 ? "" : "s"} before it treats a new serving cell as unusual.`}
+                    {place.id === "home" && !homeLabBaselineLoaded(place)
+                      ? "The home-lab baseline is not loaded. A scan stays unscored until that baseline is loaded."
+                      : baseline.ready
+                        ? assessment
+                          ? LEVEL_COPY[level].summary
+                          : "The home-lab baseline is loaded. Score a scan to judge it."
+                        : `Canary is learning ${place.name}. ${learningLeft} more quiet scan${learningLeft === 1 ? "" : "s"} before it treats a new serving cell as unusual.`}
                   </p>
                   {assessment?.findings[0] ? (
                     <div className="rounded-lg bg-muted/60 p-3">
@@ -1152,7 +1294,7 @@ export function CanaryConsole() {
               <CardHeader>
                 <CardTitle>Import observations</CardTitle>
                 <CardDescription>
-                  Collect a read-only cell list from a phone connected over adb, paste JSON, or choose a JSON file. Then score it. Each snapshot needs one serving cell. The collector does not transmit or change the phone.
+                  Load the home-lab baseline from real scans before scoring. If that baseline is not loaded, Score import leaves the scan unscored and does not change the baseline scan count. Each snapshot needs one serving cell. The collector does not transmit or change the phone.
                 </CardDescription>
               </CardHeader>
               <CardContent className="flex flex-col gap-3">
@@ -1186,6 +1328,9 @@ export function CanaryConsole() {
                 />
                 {importError ? <p className="text-sm text-red-300">{importError}</p> : null}
                 <div className="flex flex-wrap gap-2">
+                  <Button variant="outline" onClick={() => loadHomeLabBaseline()}>
+                    Load home-lab baseline
+                  </Button>
                   <Button onClick={() => applyImport()}>Score import</Button>
                   <Button
                     variant="outline"

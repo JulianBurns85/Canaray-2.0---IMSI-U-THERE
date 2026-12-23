@@ -96,6 +96,7 @@ export type Place = {
   id: string;
   name: string;
   baseline: Baseline;
+  labLoaded?: boolean;
 };
 
 export type PlaceBook = {

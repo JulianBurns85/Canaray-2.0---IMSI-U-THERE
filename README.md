@@ -47,7 +47,7 @@ Learn the home lab from the sample trace before judging the other scenarios. Wit
 
 ## Import format
 
-Paste JSON, or choose a `.json` file and then score the import.
+Paste JSON, or choose a `.json` file. Load the home-lab baseline before scoring a scan. If that baseline is not loaded, the scan stays unscored and the baseline scan count does not change.
 
 ```json
 {

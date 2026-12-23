@@ -126,9 +126,11 @@ function readPlaces(parsed: Record<string, unknown>): PlaceBook {
   if (typeof book === "object" && book !== null && Array.isArray((book as PlaceBook).places)) {
     const places = (book as PlaceBook).places.filter(isPlace);
     if (places.length > 0) {
-      const named = places.map((place) =>
-        place.id === "home" && place.name === "Home" ? { ...place, name: "Home lab" } : place,
-      );
+      const named = places.map((place) => {
+        const renamed =
+          place.id === "home" && place.name === "Home" ? { ...place, name: "Home lab" } : place;
+        return renamed.id === "home" ? { ...renamed, labLoaded: renamed.labLoaded === true } : renamed;
+      });
       const activePlaceId =
         typeof (book as PlaceBook).activePlaceId === "string" &&
         named.some((place) => place.id === (book as PlaceBook).activePlaceId)
@@ -143,7 +145,7 @@ function readPlaces(parsed: Record<string, unknown>): PlaceBook {
   }
   if (isBaseline(parsed.baseline)) {
     return {
-      places: [{ id: "home", name: "Home lab", baseline: parsed.baseline }],
+      places: [{ id: "home", name: "Home lab", baseline: parsed.baseline, labLoaded: false }],
       activePlaceId: "home",
       travelMode: false,
     };

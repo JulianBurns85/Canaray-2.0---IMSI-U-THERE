@@ -2,7 +2,7 @@ import { emptyBaseline, isKnownCell } from "./engine/baseline";
 import type { Place, PlaceBook, Snapshot } from "./engine/types";
 
 export function emptyPlaceBook(): PlaceBook {
-  const home: Place = { id: "home", name: "Home lab", baseline: emptyBaseline() };
+  const home: Place = { id: "home", name: "Home lab", baseline: emptyBaseline(), labLoaded: false };
   return { places: [home], activePlaceId: home.id, travelMode: false };
 }
 
@@ -55,5 +55,12 @@ export function replaceActiveBaseline(book: PlaceBook, baseline: Place["baseline
     places: book.places.map((place) =>
       place.id === book.activePlaceId ? { ...place, baseline } : place,
     ),
+  };
+}
+
+export function setHomeLabLoaded(book: PlaceBook, labLoaded: boolean): PlaceBook {
+  return {
+    ...book,
+    places: book.places.map((place) => (place.id === "home" ? { ...place, labLoaded } : place)),
   };
 }
