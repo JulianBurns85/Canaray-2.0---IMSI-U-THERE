@@ -70,6 +70,10 @@ const LEVEL_COPY: Record<Level, { label: string; summary: string }> = {
     label: "Clear",
     summary: "The current scan matches the place Canary has learned.",
   },
+  new: {
+    label: "New",
+    summary: "The serving cell is one this place has not served. That is not a clear match.",
+  },
   watch: {
     label: "Watch",
     summary: "Something changed. It may be ordinary. Keep the scan and see if it repeats.",
@@ -94,7 +98,7 @@ const REVIEW_COPY: Record<FindingReview, string> = {
 function levelClass(level: Level): string {
   if (level === "alert") return "bg-red-500/15 text-red-300 ring-red-500/30";
   if (level === "elevated") return "bg-orange-500/15 text-orange-200 ring-orange-500/30";
-  if (level === "watch") return "bg-amber-400/15 text-amber-200 ring-amber-400/30";
+  if (level === "new" || level === "watch") return "bg-amber-400/15 text-amber-200 ring-amber-400/30";
   return "bg-emerald-500/15 text-emerald-300 ring-emerald-500/30";
 }
 

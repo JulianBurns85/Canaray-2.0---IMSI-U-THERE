@@ -42,6 +42,21 @@ describe("canary detection", () => {
     }
   });
 
+  it("marks a serving cell this place has never served as new, not clear", () => {
+    const baseline = learnHome();
+    const home = scenarioSnapshot("home", 7);
+    const unseen: Snapshot = {
+      ...home,
+      cells: home.cells.map((cell) =>
+        cell.serving ? { ...cell, cellId: cell.cellId + 17, pci: 324, channel: 450 } : cell,
+      ),
+    };
+    const assessment = assess(unseen, baseline, home, { cellIds: [], siteIds: [] });
+    assert.equal(assessment.level, "new");
+    assert.notEqual(assessment.level, "clear");
+    assert.ok(assessment.findings.some((item) => item.code === "unknown-serving" && item.level === "new"));
+  });
+
   it("raises an alert pattern when a new strong cell takes over", () => {
     const baseline = learnHome();
     const previous = scenarioSnapshot("home", 7);

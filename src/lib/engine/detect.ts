@@ -19,9 +19,10 @@ import type {
 
 const LEVEL_RANK: Record<Level, number> = {
   clear: 0,
-  watch: 1,
-  elevated: 2,
-  alert: 3,
+  new: 1,
+  watch: 2,
+  elevated: 3,
+  alert: 4,
 };
 
 function stronger(a: Level, b: Level): Level {
@@ -98,7 +99,7 @@ export function assess(
     findings.push(
       finding(snapshot, {
         code: "unknown-serving",
-        level: muchStronger ? "elevated" : "watch",
+        level: muchStronger ? "elevated" : "new",
         title: "Serving cell is new to this neighbourhood",
         detail: muchStronger
           ? "The phone is attached to a cell that was not learned here, and that cell is much stronger than the usual serving signal."

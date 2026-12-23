@@ -1,6 +1,6 @@
 export type Rat = "NR" | "LTE" | "WCDMA" | "GSM";
 
-export type Level = "clear" | "watch" | "elevated" | "alert";
+export type Level = "clear" | "new" | "watch" | "elevated" | "alert";
 
 export type Cell = {
   rat: Rat;
