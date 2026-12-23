@@ -143,4 +143,80 @@ describe("home-lab signal hold", () => {
     assert.notEqual(result.assessment?.level, "clear");
     assert.equal(result.baseline.snapshotCount, before);
   });
+
+  it("raises Drift only after a later strong poll on the known cell", () => {
+    const place = homeLabPlace();
+    const firstScan = servingScan(143653919, -80, -7);
+    const first = scoreHomeScan(firstScan, place, null, { cellIds: [], siteIds: [] });
+    assert.equal(first.assessment?.level, "hold");
+    assert.equal(first.assessment?.findings.length, 0);
+
+    const second = scoreHomeScan(
+      { ...firstScan, id: "scan-143653919--80-later" },
+      { ...place, hold: first.hold, baseline: first.baseline },
+      firstScan,
+      { cellIds: [], siteIds: [] },
+    );
+    assert.equal(second.scored, true);
+    assert.equal(second.assessment?.level, "drift");
+    assert.ok(second.assessment?.findings.some((item) => item.code === "drift"));
+  });
+
+  it("raises Spoof after hold when a known cell changes tracking area", () => {
+    const place = homeLabPlace();
+    const firstScan = servingScan(143653919, -103, -7, 12366);
+    const first = scoreHomeScan(firstScan, place, null, { cellIds: [], siteIds: [] });
+    assert.equal(first.assessment?.level, "hold");
+    assert.notEqual(first.assessment?.level, "spoof");
+    assert.equal(first.assessment?.findings.length, 0);
+
+    const second = scoreHomeScan(
+      { ...firstScan, id: "scan-143653919-tac-later" },
+      { ...place, hold: first.hold, baseline: first.baseline },
+      firstScan,
+      { cellIds: [], siteIds: [] },
+    );
+    assert.equal(second.scored, true);
+    assert.equal(second.assessment?.level, "spoof");
+    assert.ok(second.assessment?.findings.some((item) => item.code === "spoof"));
+  });
+
+  it("raises Spoof after hold when a known cell changes operator", () => {
+    const place = homeLabPlace();
+    const firstScan = servingScan(143653919, -103, -7);
+    firstScan.cells[0] = { ...firstScan.cells[0], mnc: "02" };
+    const first = scoreHomeScan(firstScan, place, null, { cellIds: [], siteIds: [] });
+    assert.equal(first.assessment?.level, "hold");
+    assert.notEqual(first.assessment?.level, "spoof");
+    assert.equal(first.assessment?.findings.length, 0);
+
+    const second = scoreHomeScan(
+      { ...firstScan, id: "scan-143653919-operator-later" },
+      { ...place, hold: first.hold, baseline: first.baseline },
+      firstScan,
+      { cellIds: [], siteIds: [] },
+    );
+    assert.equal(second.scored, true);
+    assert.equal(second.assessment?.level, "spoof");
+    assert.ok(second.assessment?.findings.some((item) => item.code === "spoof"));
+  });
+
+  it("keeps a much stronger new cell New on the first poll and Watch after the hold", () => {
+    const place = homeLabPlace();
+    const previous = servingScan(143653919, -103, -7);
+    const firstScan = servingScan(143653929, -80, -7);
+    const first = scoreHomeScan(firstScan, place, previous, { cellIds: [], siteIds: [] });
+    assert.equal(first.assessment?.level, "new");
+    assert.notEqual(first.assessment?.level, "watch");
+
+    const second = scoreHomeScan(
+      { ...firstScan, id: "scan-143653929--80-later" },
+      { ...place, hold: first.hold, baseline: first.baseline },
+      firstScan,
+      { cellIds: [], siteIds: [] },
+    );
+    assert.equal(second.scored, true);
+    assert.equal(second.assessment?.level, "watch");
+    assert.ok(second.assessment?.findings.some((item) => item.code === "watch"));
+  });
 });

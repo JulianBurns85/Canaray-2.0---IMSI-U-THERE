@@ -158,7 +158,8 @@ export function assessHomeScan(
       serving.rsrp !== undefined &&
       previousServing?.rsrp !== undefined &&
       serving.rsrp >= previousServing.rsrp + 12;
-    if (muchStronger) {
+    const continuingWatch = place.hold?.kind === "watch" && place.hold.key === cellKey(serving);
+    if (muchStronger || continuingWatch) {
       const hold = nextHold(place.hold, "watch", cellKey(serving));
       if (hold.polls < HOLD_POLLS_BEFORE_FINDING) {
         return {
@@ -170,6 +171,8 @@ export function assessHomeScan(
           hold,
         };
       }
+      const earlierServing =
+        previousServing && cellKey(previousServing) !== cellKey(serving) ? previousServing : null;
       const finding = holdFinding(
         snapshot,
         "watch",
@@ -177,7 +180,9 @@ export function assessHomeScan(
         "A cell this place has not served is much stronger than the previous serving cell. The first poll stayed New. Watch starts after that hold.",
         [
           `Serving RSRP ${serving.rsrp} dBm`,
-          `Previous serving RSRP ${previousServing?.rsrp} dBm`,
+          earlierServing?.rsrp !== undefined
+            ? `Previous serving RSRP ${earlierServing.rsrp} dBm`
+            : "Previous serving cell was the earlier home-lab cell",
           `Held for ${hold.polls} polls`,
         ],
         cellKey(serving),
