@@ -49,6 +49,37 @@ export function medianServingRsrp(baseline: Baseline): number | null {
   return median(baseline.servingRsrps);
 }
 
+export function signalInsideRange(baseline: Baseline, cell: Cell): boolean {
+  const memory = baseline.cells[cellKey(cell)];
+  if (!memory) return false;
+  if (cell.rsrp !== undefined) {
+    if (memory.rsrpMin === undefined || memory.rsrpMax === undefined) return false;
+    if (cell.rsrp < memory.rsrpMin || cell.rsrp > memory.rsrpMax) return false;
+  }
+  if (cell.rsrq !== undefined) {
+    if (memory.rsrqMin === undefined || memory.rsrqMax === undefined) return false;
+    if (cell.rsrq < memory.rsrqMin || cell.rsrq > memory.rsrqMax) return false;
+  }
+  return cell.rsrp !== undefined || cell.rsrq !== undefined;
+}
+
+export function rsrpFarAboveHistory(baseline: Baseline, cell: Cell): boolean {
+  const memory = baseline.cells[cellKey(cell)];
+  if (!memory || memory.rsrpMax === undefined || cell.rsrp === undefined) return false;
+  return cell.rsrp >= memory.rsrpMax + 12;
+}
+
+export function knownCellKeyByIdentity(baseline: Baseline, cell: Cell): string | null {
+  for (const [key, memory] of Object.entries(baseline.cells)) {
+    if (memory.seen < KNOWN_AFTER_SEEN) continue;
+    const parts = key.split(":");
+    const rat = parts[0];
+    const cellId = Number(parts[parts.length - 1]);
+    if (rat === cell.rat && cellId === cell.cellId) return key;
+  }
+  return null;
+}
+
 export function learnedRsrp(baseline: Baseline, cell: Cell): number | null {
   const memory = baseline.cells[cellKey(cell)];
   if (!memory || memory.rsrpCount === 0) return null;
@@ -64,6 +95,10 @@ export function learn(baseline: Baseline, snapshot: Snapshot): Baseline {
       seen: previous.seen + 1,
       rsrpSum: previous.rsrpSum + (cell.rsrp ?? 0),
       rsrpCount: previous.rsrpCount + (cell.rsrp === undefined ? 0 : 1),
+      rsrpMin: cell.rsrp === undefined ? previous.rsrpMin : Math.min(previous.rsrpMin ?? cell.rsrp, cell.rsrp),
+      rsrpMax: cell.rsrp === undefined ? previous.rsrpMax : Math.max(previous.rsrpMax ?? cell.rsrp, cell.rsrp),
+      rsrqMin: cell.rsrq === undefined ? previous.rsrqMin : Math.min(previous.rsrqMin ?? cell.rsrq, cell.rsrq),
+      rsrqMax: cell.rsrq === undefined ? previous.rsrqMax : Math.max(previous.rsrqMax ?? cell.rsrq, cell.rsrq),
     };
   }
 

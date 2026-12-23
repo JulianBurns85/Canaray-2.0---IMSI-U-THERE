@@ -19,8 +19,11 @@ import type {
 
 const LEVEL_RANK: Record<Level, number> = {
   clear: 0,
+  hold: 1,
   new: 1,
   watch: 2,
+  drift: 2,
+  spoof: 2,
   elevated: 3,
   alert: 4,
 };

@@ -70,9 +70,21 @@ const LEVEL_COPY: Record<Level, { label: string; summary: string }> = {
     label: "Clear",
     summary: "The current scan matches the place Canary has learned.",
   },
+  hold: {
+    label: "Hold",
+    summary: "This poll is held. One reading is not yet a finding.",
+  },
   new: {
     label: "New",
     summary: "The serving cell is one this place has not served. That is not a clear match.",
+  },
+  drift: {
+    label: "Drift",
+    summary: "A known cell stayed far stronger than its own learned range.",
+  },
+  spoof: {
+    label: "Spoof",
+    summary: "A known cell changed operator or tracking area and stayed that way.",
   },
   watch: {
     label: "Watch",
@@ -98,7 +110,9 @@ const REVIEW_COPY: Record<FindingReview, string> = {
 function levelClass(level: Level): string {
   if (level === "alert") return "bg-red-500/15 text-red-300 ring-red-500/30";
   if (level === "elevated") return "bg-orange-500/15 text-orange-200 ring-orange-500/30";
-  if (level === "new" || level === "watch") return "bg-amber-400/15 text-amber-200 ring-amber-400/30";
+  if (level === "hold" || level === "new" || level === "watch" || level === "drift" || level === "spoof") {
+    return "bg-amber-400/15 text-amber-200 ring-amber-400/30";
+  }
   return "bg-emerald-500/15 text-emerald-300 ring-emerald-500/30";
 }
 
@@ -474,7 +488,13 @@ export function CanaryConsole() {
       return false;
     }
 
-    const learnedPlaces = replaceActiveBaseline(placesRef.current, scored.baseline);
+    const learnedBook = replaceActiveBaseline(placesRef.current, scored.baseline);
+    const learnedPlaces = {
+      ...learnedBook,
+      places: learnedBook.places.map((place) =>
+        place.id === "home" ? { ...place, hold: scored.hold } : place,
+      ),
+    };
     placesRef.current = learnedPlaces;
     setPlaces(learnedPlaces);
     previousRef.current = nextSnapshot;
@@ -555,6 +575,10 @@ export function CanaryConsole() {
       }
       book = replaceActiveBaseline({ ...book, activePlaceId: "home" }, baseline);
       book = setHomeLabLoaded(book, baseline.ready);
+      book = {
+        ...book,
+        places: book.places.map((place) => (place.id === "home" ? { ...place, hold: null } : place)),
+      };
       placesRef.current = book;
       setPlaces(book);
       setPlaceNameDraft(activePlace(book).name);

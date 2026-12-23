@@ -9,6 +9,7 @@ It reports indicators. It does not confirm a device, and it does not name a part
 - Learns a separate baseline for each place, starting with the home lab, from sample or imported scans
 - Offers a travel mode that starts a new place when a scan matches none of the learned places
 - Scores each new scan against the active place
+- On the home lab, keeps each known serving cell's own RSRP and RSRQ range. A same-cell reading inside that range is Clear. One far-stronger reading is Hold, not a finding. A new cell stays New on the first poll. A scan that matches no place is not Clear and is not learned into the home baseline
 - Explains every finding in plain language
 - Saves the full scan timeline in the browser, including clear scans
 - Lets a finding be marked as travel, a new local tower, expected, or unexplained

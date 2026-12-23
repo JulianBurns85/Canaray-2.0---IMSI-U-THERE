@@ -1,6 +1,6 @@
 export type Rat = "NR" | "LTE" | "WCDMA" | "GSM";
 
-export type Level = "clear" | "new" | "watch" | "elevated" | "alert";
+export type Level = "clear" | "hold" | "new" | "watch" | "drift" | "spoof" | "elevated" | "alert";
 
 export type Cell = {
   rat: Rat;
@@ -59,6 +59,18 @@ export type CellMemory = {
   seen: number;
   rsrpSum: number;
   rsrpCount: number;
+  rsrpMin?: number;
+  rsrpMax?: number;
+  rsrqMin?: number;
+  rsrqMax?: number;
+};
+
+export type HoldKind = "drift" | "spoof" | "watch";
+
+export type HoldState = {
+  kind: HoldKind;
+  key: string;
+  polls: number;
 };
 
 export type Baseline = {
@@ -97,6 +109,7 @@ export type Place = {
   name: string;
   baseline: Baseline;
   labLoaded?: boolean;
+  hold?: HoldState | null;
 };
 
 export type PlaceBook = {

@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 import { emptyBaseline, learn } from "./baseline";
 import { scoreHomeScan } from "./score";
 import { scenarioSnapshot } from "../scenarios";
-import type { Place } from "./types";
+import type { Place, Snapshot } from "./types";
 
 function homePlace(baseline = emptyBaseline(), labLoaded = false): Place {
   return { id: "home", name: "Home lab", baseline, labLoaded };
@@ -37,5 +37,110 @@ describe("home-lab score gate", () => {
     assert.equal(result.scored, true);
     assert.equal(result.assessment?.level, "clear");
     assert.equal(result.baseline.snapshotCount, 7);
+  });
+});
+
+function homeLabPlace(): Place {
+  const scans = [
+    [-105, -6],
+    [-103, -6],
+    [-101, -6],
+    [-101, -7],
+    [-101, -7],
+    [-103, -7],
+  ] as const;
+  let baseline = emptyBaseline();
+  for (const [rsrp, rsrq] of scans) {
+    baseline = learn(baseline, {
+      id: `home-${baseline.snapshotCount}`,
+      capturedAt: "2026-12-22T23:49:57+11:00",
+      source: "phone",
+      cells: [
+        {
+          rat: "LTE",
+          mcc: "505",
+          mnc: "01",
+          area: 12365,
+          cellId: 143653919,
+          pci: 342,
+          channel: 3148,
+          rsrp,
+          rsrq,
+          serving: true,
+        },
+      ],
+      baseband: [],
+    });
+  }
+  return { id: "home", name: "Home lab", baseline, labLoaded: true, hold: null };
+}
+
+function servingScan(cellId: number, rsrp: number, rsrq: number, area = 12365): Snapshot {
+  return {
+    id: `scan-${cellId}-${rsrp}`,
+    capturedAt: "2026-12-23T00:32:00+11:00",
+    source: "phone",
+    cells: [
+      {
+        rat: "LTE",
+        mcc: "505",
+        mnc: "01",
+        area,
+        cellId,
+        pci: cellId === 143653919 ? 342 : 324,
+        channel: cellId === 143653919 ? 3148 : 450,
+        rsrp,
+        rsrq,
+        serving: true,
+      },
+    ],
+    baseband: [],
+  };
+}
+
+describe("home-lab signal hold", () => {
+  it("keeps a known cell at -103 Clear", () => {
+    const place = homeLabPlace();
+    const result = scoreHomeScan(servingScan(143653919, -103, -7), place, null, {
+      cellIds: [],
+      siteIds: [],
+    });
+    assert.equal(result.scored, true);
+    assert.equal(result.assessment?.level, "clear");
+  });
+
+  it("holds one strong reading on the known cell", () => {
+    const place = homeLabPlace();
+    const result = scoreHomeScan(servingScan(143653919, -80, -7), place, null, {
+      cellIds: [],
+      siteIds: [],
+    });
+    assert.equal(result.scored, true);
+    assert.equal(result.assessment?.level, "hold");
+    assert.equal(result.assessment?.findings.length, 0);
+  });
+
+  it("keeps a new cell New on the first poll", () => {
+    const place = homeLabPlace();
+    const previous = servingScan(143653919, -103, -7);
+    const result = scoreHomeScan(servingScan(143653929, -100, -7), place, previous, {
+      cellIds: [],
+      siteIds: [],
+    });
+    assert.equal(result.scored, true);
+    assert.equal(result.assessment?.level, "new");
+    assert.notEqual(result.assessment?.level, "clear");
+  });
+
+  it("does not call an unmatched scan Clear or learn it into the home baseline", () => {
+    const place = homeLabPlace();
+    const before = place.baseline.snapshotCount;
+    const result = scoreHomeScan(scenarioSnapshot("away", 1), place, servingScan(143653919, -103, -7), {
+      cellIds: [],
+      siteIds: [],
+    });
+    assert.equal(result.scored, true);
+    assert.notEqual(result.assessment?.level, "clear");
+    assert.equal(result.baseline.snapshotCount, before);
   });
 });
