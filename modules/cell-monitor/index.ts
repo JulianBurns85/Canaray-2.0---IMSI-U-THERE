@@ -1,4 +1,5 @@
-import { NativeModules, NativeEventEmitter } from "react-native";
+import { requireOptionalNativeModule } from "expo";
+import { PermissionsAndroid, Platform } from "react-native";
 
 import type {
   NativeCellInfo,
@@ -14,8 +15,26 @@ export type {
   CallStateEvent,
 } from "./src/CellMonitor.types";
 
-const CellMonitor = NativeModules.CellMonitor;
-const emitter = CellMonitor ? new NativeEventEmitter(CellMonitor) : null;
+type CellMonitorNative = {
+  startMonitoring(): Promise<boolean>;
+  stopMonitoring(): Promise<void>;
+  triggerImmediateScan(): Promise<void>;
+  startShannonStream(): Promise<void>;
+  stopShannonStream(): Promise<void>;
+  startCallMonitoring(): Promise<void>;
+  stopCallMonitoring(): Promise<void>;
+  getCurrentCallState(): Promise<number>;
+  showClearOverlay(): Promise<void>;
+  showStatusOverlay(label: string, summary: string): Promise<void>;
+  dismissOverlay(): Promise<void>;
+  isOverlayPermissionGranted(): Promise<boolean>;
+  isReadLogsGranted(): Promise<boolean>;
+  requestTier1Permissions(): Promise<boolean>;
+  addListener(eventName: string, listener: (event: never) => void): { remove: () => void };
+};
+
+// Expo SDK 56 registers this as an Expo module, not on NativeModules.
+const CellMonitor = requireOptionalNativeModule<CellMonitorNative>("CellMonitor");
 
 const missing = async () => {
   throw new Error("CellMonitor native module is not available.");
@@ -55,14 +74,44 @@ export const isOverlayPermissionGranted = (): Promise<boolean> =>
 
 export const isReadLogsGranted = (): Promise<boolean> =>
   CellMonitor ? CellMonitor.isReadLogsGranted() : Promise.resolve(false);
-export const requestTier1Permissions = (): Promise<boolean> =>
-  CellMonitor ? CellMonitor.requestTier1Permissions() : Promise.resolve(false);
+
+const tier1Permissions = () => [
+  PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION,
+  PermissionsAndroid.PERMISSIONS.ACCESS_COARSE_LOCATION,
+  PermissionsAndroid.PERMISSIONS.READ_PHONE_STATE,
+];
+
+export const checkTier1Permissions = async (): Promise<boolean> => {
+  if (Platform.OS !== "android") return false;
+  const locationGranted =
+    (await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION)) ||
+    (await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.ACCESS_COARSE_LOCATION));
+  const phoneGranted = await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.READ_PHONE_STATE);
+  return locationGranted && phoneGranted;
+};
+
+export const requestTier1Permissions = async (): Promise<boolean> => {
+  if (Platform.OS !== "android") return false;
+  if (await checkTier1Permissions()) {
+    if (typeof Platform.Version === "number" && Platform.Version >= 33) {
+      await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS);
+    }
+    return true;
+  }
+
+  const wanted = [...tier1Permissions()];
+  if (typeof Platform.Version === "number" && Platform.Version >= 33) {
+    wanted.push(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS);
+  }
+  await PermissionsAndroid.requestMultiple(wanted);
+  return checkTier1Permissions();
+};
 
 export const addCellInfoListener = (listener: (event: CellInfoUpdateEvent) => void) =>
-  emitter?.addListener("onCellInfoUpdate", listener) ?? { remove: () => {} };
+  CellMonitor?.addListener("onCellInfoUpdate", listener as (event: never) => void) ?? { remove: () => {} };
 
 export const addShannonEventListener = (listener: (event: NativeShannonEvent) => void) =>
-  emitter?.addListener("onShannonEvent", listener) ?? { remove: () => {} };
+  CellMonitor?.addListener("onShannonEvent", listener as (event: never) => void) ?? { remove: () => {} };
 
 export const addCallStateListener = (listener: (event: CallStateEvent) => void) =>
-  emitter?.addListener("onCallStateChange", listener) ?? { remove: () => {} };
+  CellMonitor?.addListener("onCallStateChange", listener as (event: never) => void) ?? { remove: () => {} };

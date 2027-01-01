@@ -8,6 +8,7 @@ import React, {
   useRef,
   useState,
 } from "react";
+import { AppState } from "react-native";
 
 import {
   addCallStateListener,
@@ -18,6 +19,7 @@ import {
   dismissOverlay,
   isOverlayPermissionGranted,
   isReadLogsGranted,
+  checkTier1Permissions,
   requestTier1Permissions,
   showClearOverlay,
   showStatusOverlay,
@@ -202,10 +204,28 @@ export function CanaryProvider({ children }: { children: React.ReactNode }) {
       }
     })();
 
+    const appState = AppState.addEventListener("change", (state) => {
+      if (state !== "active") return;
+      void (async () => {
+        const granted = await checkTier1Permissions();
+        setPermissionGranted(granted);
+        if (!granted) return;
+        setScanError(null);
+        try {
+          await startMonitoring();
+          await startCallMonitoring();
+          await triggerImmediateScan();
+        } catch (error) {
+          setScanError(error instanceof Error ? error.message : "Monitoring could not start.");
+        }
+      })();
+    });
+
     return () => {
       cellSub.remove();
       shannonSub.remove();
       callSub.remove();
+      appState.remove();
       void stopMonitoring();
       void stopShannonStream();
       void stopCallMonitoring();

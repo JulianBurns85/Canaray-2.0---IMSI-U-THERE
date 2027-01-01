@@ -1,6 +1,7 @@
 import React, { useState } from "react";
-import { Platform, SafeAreaView, StatusBar, StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { StatusBar as ExpoStatusBar } from "expo-status-bar";
+import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { CanaryProvider } from "./src/context/CanaryContext";
 import HomeScreen from "./src/screens/HomeScreen";
@@ -19,44 +20,53 @@ const TABS = [
 
 type TabIndex = 0 | 1 | 2 | 3 | 4;
 
-export default function App() {
+function CanaryShell() {
   const [activeTab, setActiveTab] = useState<TabIndex>(0);
   const { Screen } = TABS[activeTab];
+  const insets = useSafeAreaInsets();
 
   return (
-    <CanaryProvider>
-      <SafeAreaView style={appStyles.root}>
-        <ExpoStatusBar style="light" />
-        <View style={appStyles.header}>
-          <Text style={appStyles.headerTitle}>CANARY</Text>
-          <Text style={appStyles.headerSub}>{TABS[activeTab].name.toUpperCase()}</Text>
-        </View>
-        <View style={appStyles.content}>
-          <Screen />
-        </View>
-        <View style={appStyles.tabBar}>
-          {TABS.map((tab, index) => {
-            const active = index === activeTab;
-            return (
-              <TouchableOpacity
-                key={tab.name}
-                style={appStyles.tab}
-                onPress={() => setActiveTab(index as TabIndex)}
-              >
-                <Text style={[appStyles.tabLabel, active && appStyles.tabLabelActive]}>{tab.name}</Text>
-              </TouchableOpacity>
-            );
-          })}
-        </View>
-      </SafeAreaView>
-    </CanaryProvider>
+    <View style={[appStyles.root, { paddingTop: insets.top }]}>
+      <ExpoStatusBar style="light" />
+      <View style={appStyles.header}>
+        <Text style={appStyles.headerTitle}>CANARY</Text>
+        <Text style={appStyles.headerSub}>{TABS[activeTab].name.toUpperCase()}</Text>
+      </View>
+      <View style={appStyles.content}>
+        <Screen />
+      </View>
+      <View style={[appStyles.tabBar, { paddingBottom: Math.max(insets.bottom, 10) }]}>
+        {TABS.map((tab, index) => {
+          const active = index === activeTab;
+          return (
+            <TouchableOpacity
+              key={tab.name}
+              style={appStyles.tab}
+              onPress={() => setActiveTab(index as TabIndex)}
+              accessibilityRole="button"
+              accessibilityState={{ selected: active }}
+            >
+              <Text style={[appStyles.tabLabel, active && appStyles.tabLabelActive]}>{tab.name}</Text>
+            </TouchableOpacity>
+          );
+        })}
+      </View>
+    </View>
   );
 }
 
-const STATUS_BAR_HEIGHT = Platform.OS === "android" ? (StatusBar.currentHeight ?? 24) : 0;
+export default function App() {
+  return (
+    <SafeAreaProvider>
+      <CanaryProvider>
+        <CanaryShell />
+      </CanaryProvider>
+    </SafeAreaProvider>
+  );
+}
 
 const appStyles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: "#0A0A0A", paddingTop: STATUS_BAR_HEIGHT },
+  root: { flex: 1, backgroundColor: "#0A0A0A" },
   header: {
     flexDirection: "row",
     alignItems: "center",
@@ -81,10 +91,9 @@ const appStyles = StyleSheet.create({
     backgroundColor: "#0D0D0D",
     borderTopWidth: 1,
     borderTopColor: "#1A1A1A",
-    paddingBottom: Platform.OS === "ios" ? 20 : 4,
     paddingTop: 10,
   },
-  tab: { flex: 1, alignItems: "center" },
+  tab: { flex: 1, alignItems: "center", paddingVertical: 8 },
   tabLabel: { fontSize: 11, fontFamily: "monospace", color: "#444" },
   tabLabelActive: { color: "#00D68F" },
 });
