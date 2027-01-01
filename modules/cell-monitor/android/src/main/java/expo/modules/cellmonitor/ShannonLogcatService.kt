@@ -6,6 +6,11 @@ import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.io.File
 
+/**
+ * ShannonLogcatService — optional read-only baseband notes.
+ *
+ * Emits event kinds only. Raw log lines stay off the JS bridge.
+ */
 class ShannonLogcatService(
     private val onEvent: (String, Bundle) -> Unit
 ) {
@@ -20,23 +25,8 @@ class ShannonLogcatService(
             "shannonIMS:V",
             "*:S"
         )
-        private val IMS_PATTERNS = listOf(
-            "RILC_UNSOL_IMS_SUPPORT_SERVICE",
-            "IMS_SUPPORT_SERVICE",
-            "identity_request",
-            "IDENTITY_REQUEST",
-            "IdentityRequest",
-            "RRC_RRCCONNECTIONREQUEST",
-            "NAS_ATTACH_REQUEST"
-        )
-        private val CID_PATTERN = Regex(
-            "(?i)(?:cid|cell[_ -]?id|ci)[=: ]+([0-9]{6,12})"
-        )
-        private val ENB_PATTERN = Regex(
-            "(?i)(?:enb[_ -]?id|e[_ -]?nodeb|eNB)[=: ]+([0-9]{4,8})"
-        )
         private val THREADTIME_PID = Regex(
-            """^\\d{2}-\\d{2}\\s+\\d{2}:\\d{2}:\\d{2}[.]\\d+\\s+(\\d+)"""
+            """^\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}[.]\d+\s+(\d+)"""
         )
 
         private fun trustedShannonSource(line: String): Boolean {
@@ -54,11 +44,29 @@ class ShannonLogcatService(
                 ""
             }
             val isShannonProcess = cmdline.contains("shannon") ||
-                cmdline.contains("imsservice") ||
-                cmdline.contains("qualcomm")
-            val uid = Regex("""(?m)^Uid:\\s+(\\d+)""").find(status)?.groupValues?.[1]?.toIntOrNull()
+                cmdline.contains("imsservice")
+            val uid = Regex("""(?m)^Uid:\s+(\d+)""").find(status)?.groupValues?.get(1)?.toIntOrNull()
             val privilegedUid = uid != null && (uid == 1000 || uid == 0 || uid in 1001..9999)
             return isShannonProcess && privilegedUid
+        }
+
+        fun kindFor(line: String): String? {
+            val lower = line.lowercase()
+            if (lower.contains("identity_request") || lower.contains("identity request") ||
+                lower.replace(Regex("[^a-z]"), "").contains("identityrequest")
+            ) {
+                return "identity-request"
+            }
+            if (lower.contains("null cipher") || lower.contains("eea0") || lower.contains("ciphering algorithm: 0")) {
+                return "null-cipher"
+            }
+            if (lower.contains("cipher") && (lower.contains("downgrade") || lower.contains("a5/1") || lower.contains("gea1"))) {
+                return "cipher-downgrade"
+            }
+            if (line.contains("RILC_UNSOL_IMS_SUPPORT_SERVICE") || line.contains("IMS_SUPPORT_SERVICE")) {
+                return "note"
+            }
+            return null
         }
     }
 
@@ -86,42 +94,20 @@ class ShannonLogcatService(
     }
 
     private fun parseLine(line: String) {
-        val ts = System.currentTimeMillis()
         if (!trustedShannonSource(line)) return
+        val kind = kindFor(line) ?: return
+        onEvent("onShannonEvent", Bundle().apply {
+            putString("kind", kind)
+            putString("detail", detailFor(kind))
+            putLong("timestamp", System.currentTimeMillis())
+            putInt("tier", 2)
+        })
+    }
 
-        val matchedCid = CID_PATTERN.find(line)?.groupValues?.getOrNull(1)?.toIntOrNull()
-        if (matchedCid != null) {
-            onEvent("onShannonEvent", Bundle().apply {
-                putString("raw_line", line)
-                putInt("cid", matchedCid)
-                putString("event_type", "ROGUE_CID_DETECTED")
-                putBoolean("threat", true)
-                putLong("timestamp", ts)
-                putInt("tier", 2)
-            })
-            return
-        }
-        val matchedEnb = ENB_PATTERN.find(line)?.groupValues?.getOrNull(1)?.toIntOrNull()
-        if (matchedEnb != null) {
-            onEvent("onShannonEvent", Bundle().apply {
-                putString("raw_line", line)
-                putString("event_type", "ROGUE_ENB_DETECTED")
-                putInt("enb_id", matchedEnb)
-                putBoolean("threat", true)
-                putLong("timestamp", ts)
-                putInt("tier", 2)
-            })
-            return
-        }
-        val matchedPattern = IMS_PATTERNS.firstOrNull { line.contains(it) }
-        if (matchedPattern != null) {
-            onEvent("onShannonEvent", Bundle().apply {
-                putString("raw_line", line)
-                putString("event_type", matchedPattern)
-                putBoolean("threat", false)
-                putLong("timestamp", ts)
-                putInt("tier", 2)
-            })
-        }
+    private fun detailFor(kind: String): String = when (kind) {
+        "identity-request" -> "The baseband reported an identity request."
+        "null-cipher" -> "The baseband reported a null cipher."
+        "cipher-downgrade" -> "The baseband reported a weaker cipher."
+        else -> "The baseband reported an IMS note."
     }
 }

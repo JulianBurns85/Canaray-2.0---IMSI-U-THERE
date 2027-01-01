@@ -8,9 +8,9 @@ import android.telephony.TelephonyManager
 /**
  * CallStateService — monitors phone call state and emits events to JS.
  *
- * IDLE    (0) → normal operation, fire any queued defender
+ * IDLE    (0) → normal operation
  * RINGING (1) → incoming call, trigger immediate scan, show overlay
- * OFFHOOK (2) → call in progress, suppress auto-defender
+ * OFFHOOK (2) → call in progress
  *
  * Requires READ_PHONE_STATE permission (already in manifest).
  */

@@ -88,7 +88,7 @@ CLAUDE.md
 AGENTS.md
 
 # Loose duplicate files at root
-CellMonitorModule.kt
+/CellMonitorModule.kt
 ShannonLogcatService (1).kt
 App.js
 

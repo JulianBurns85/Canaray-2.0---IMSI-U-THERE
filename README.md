@@ -1,185 +1,55 @@
 # Canary
 
-**IMSI-catcher detection for GrapheneOS**
+Canary is an Android phone app. It reads the cells the phone can see, learns which cells belong at the home lab, and keeps a reviewable record when a scan does not fit.
 
-Canary continuously monitors your phone's LTE cell environment and alerts you to signs of an IMSI catcher — a cell-site simulator, sometimes called a "Stingray." It runs on Pixel devices under GrapheneOS and logs detections to a clear, reviewable history.
+It reports indicators. It does not confirm a device, and it does not name a party.
 
-The project began after I observed anomalous cellular behaviour I wanted to be able to detect reliably, and it's open source so others can do the same.
+## What this app does
 
-> [!NOTE]
-> Canary reports *indicators* consistent with cell-site simulators. It does not, on its own, confirm a specific device or attribute it to any party. Treat its output as a signal for further investigation, not as proof.
+- Reads NR, LTE, WCDMA, and GSM cells on the phone every 30 seconds
+- Learns a home-lab baseline from the first real phone scans
+- Leaves later scans unscored until that baseline is loaded
+- Scores each new scan with the same Hold, New, Clear, Watch, Drift, Spoof, Elevated, and Alert rules as the release console
+- Saves the full scan timeline on the phone, including clear scans
+- Lets a finding be marked as travel, a new local tower, expected, or unexplained
+- Exports a case file with the scans around a finding
+- Optionally reads Shannon baseband notes on Pixel hardware
+- Optionally shows a status overlay on the incoming-call screen
 
-![Canary monitoring screen](docs/canary-mockup.png)
+Place matching uses the cells in the scan. It does not use phone location. Location permission is requested only because Android requires it to read the cell list.
 
----
+Canary does not store IMSI, IMEI, phone numbers, or GPS. It does not transmit, change the radio, or program a SIM.
 
-## What it does
-
-Canary watches the LTE cell environment and raises an alert when it sees behaviour consistent with a rogue base station.
-
-**Tier 1 — CellInfo API (any Android)**
-- Polls Android's CellInfo API every 30 seconds
-- Checks observed cells against a local identifier database (CID, eNB, TAC)
-- Flags operator spoofing, RSRP/RSRQ anomalies, and known-bad identifiers
-- Works immediately on install, no configuration required
-
-**Tier 2 — Shannon IMS logcat (Pixel / GrapheneOS)**
-- Streams real-time baseband logs from the Samsung Shannon IMS firmware service
-- Surfaces events at the firmware layer — before they reach the OS
-- Looks for identity requests, cipher-negotiation anomalies, and authentication irregularities
-- Requires a one-time ADB command (see setup below)
-
-**Call overlay**
-- When your phone rings, Canary checks the cell environment and shows a status indicator over the incoming-call screen
-- Green = nothing unusual detected
-- Amber = possible rogue tower, with the option to respond now or after the call
-
-**Defender mode (experimental, optional)**
-- On a high-confidence detection, Canary can POST to your own CASTNET Pi to trigger a response action
-- Off by default; requires your own Pi infrastructure
-- A note on honesty: reliable countermeasures against modern cell-site simulators are an open problem. Treat Defender mode as experimental — useful for logging and research, not a guaranteed defence.
-
----
-
-## Requirements
-
-- **Device:** Google Pixel (Samsung Shannon baseband required for Tier 2)
-- **OS:** [GrapheneOS](https://grapheneos.org) recommended, or stock Android 10+
-- **PC:** needed once, for the Tier 2 ADB grant
-- **CASTNET Pi:** optional — a Raspberry Pi running `castnet_api.py`, for remote database sync and Defender mode
-
----
-
-## Installation
-
-Canary isn't on the Play Store. Install via ADB sideload.
-
-**1. Download the APK** from the [Releases](https://github.com/JulianBurns85/canary/releases) page.
-
-**2. Enable ADB on the Pixel:** Settings → About phone → tap Build number 7 times → Developer options → enable USB debugging.
-
-**3. Connect via USB and install:**
+## Run
 
 ```bash
-adb install app-release.apk
+npm install
+npx expo start
 ```
 
-Or over Wi-Fi if ADB-over-TCP is enabled:
+A development build needs Android Studio or a local Android SDK:
 
 ```bash
-adb connect <phone-ip>:5555
-adb -s <phone-ip>:5555 install app-release.apk
+npx expo run:android
 ```
 
-**4. Open Canary.** The first-run wizard walks you through setup and Tier 2 activation.
+```bash
+npm test
+npm run typecheck
+```
 
----
+## Shannon notes
 
-## Tier 2 setup (Shannon baseband)
-
-Tier 1 is active immediately. Tier 2 needs a one-time permission grant from a PC with the Pixel connected via USB:
+Tier 1 works after the cell-read permission. Shannon notes need a one-time grant:
 
 ```bash
 adb shell pm grant com.atomictech.canary android.permission.READ_LOGS
 ```
 
-Then in Canary: **Settings → Shannon baseband → Activate Tier 2**.
+Then open Settings and activate Shannon notes. Raw log lines are not stored.
 
-The grant survives reboots — you only run it once per install.
+## Limits
 
-> [!NOTE]
-> GrapheneOS restricts `READ_LOGS` more aggressively than stock Android. The ADB grant is the correct way to enable it. If you factory reset or reinstall Canary, re-run the command.
+A strong signal, a new cell, or an identity request can also happen for ordinary reasons. Treat a finding as a reason to look closer.
 
----
-
-## CASTNET Pi setup (optional)
-
-CASTNET is the companion detection network. A Pi running `castnet_api.py` provides remote database sync, the Defender-mode trigger endpoint, and detection event aggregation across nodes.
-
-```bash
-# on the Pi
-git clone https://github.com/JulianBurns85/CASTNET
-cd CASTNET
-pip install flask
-python3 castnet_api.py
-```
-
-In Canary: **Settings → CASTNET Pi connection → enter your Pi's IP → Test connection.**
-
-Point Canary at your own Pi, for example `http://<your-pi-ip>:5000`. Use a LAN address at home, or a [Tailscale](https://tailscale.com) address for remote access.
-
----
-
-## Permissions
-
-| Permission | Purpose |
-|------------|---------|
-| `ACCESS_FINE_LOCATION` | Required by Android to read cell tower information |
-| `ACCESS_COARSE_LOCATION` | Required by Android to read cell tower information |
-| `READ_PHONE_STATE` | Read CellInfo API data |
-| `READ_LOGS` | Tier 2 Shannon baseband stream (ADB grant required) |
-| `FOREGROUND_SERVICE` | Background scanning |
-| `RECEIVE_BOOT_COMPLETED` | Restart scanning after reboot |
-| `INTERNET` | Pi API communication |
-| `SYSTEM_ALERT_WINDOW` | Call overlay display |
-
----
-
-## Detection architecture
-
-```
-CellInfo API (30s poll)
-    └── detectionEngine.ts
-            ├── ROGUE_CID_CONFIRMED    — CID in known rogue database
-            ├── ROGUE_ENB_CONFIRMED    — eNB in known rogue database
-            ├── ROGUE_TAC_CONFIRMED    — TAC in known rogue database
-            ├── OPERATOR_SPOOF        — MCC/MNC mismatch for observed eNB
-            ├── RSRP_ANOMALY          — Signal strength outside normal range
-            └── RSRQ_ANOMALY          — Signal quality outside normal range
-
-Shannon IMS Logcat (real-time)
-    └── shannonParser.ts
-            ├── SHANNON_ROGUE_CID          — Rogue CID in firmware logs
-            ├── SHANNON_ROGUE_ENB          — Rogue eNB in firmware logs
-            ├── SHANNON_IMS_SUPPORT_SERVICE — Anomalous IMS service activity
-            └── SHANNON_IDENTITY_REQUEST   — Identity request at firmware layer
-```
-
-Detections are scored for confidence (0–1). High-confidence events can trigger Defender mode when it's enabled.
-
----
-
-## Rogue database
-
-Canary checks observed cells against a local database of identifiers (CID / eNB / TAC). It ships with a small seed set flagged during field testing, and you can add or remove entries yourself — or sync from your own CASTNET instance.
-
----
-
-## Related projects
-
-- **[CASTNET](https://github.com/JulianBurns85/CASTNET)** — distributed IMSI-catcher detection network
-- **[rayhunter-threat-analyzer](https://github.com/JulianBurns85/rayhunter-threat-analyzer)** — RF corpus analysis and forensic reporting
-
----
-
-## Legal & ethics
-
-Canary is passive monitoring software. It does not transmit, jam, or interfere with any cellular network. All detection and logging happens on your own device and your own CASTNET infrastructure.
-
-Use it only on devices and networks you're authorised to monitor, and in line with your local law.
-
----
-
-## License
-
-Licensed under the [MIT License](LICENSE).
-
----
-
-## Author
-
-**Julian Burns** — Atomic Tech · [@Julian_Burns85](https://x.com/Julian_Burns85)
-
----
-
-*Canary v3.0.0 · Atomic Tech · 2026*
+Use it only on devices and networks you are allowed to observe.

@@ -48,7 +48,7 @@ class CellMonitorForegroundService : Service() {
         NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_dialog_alert)
             .setContentTitle("Canary monitoring")
-            .setContentText("Background rogue-cell monitoring is active")
+            .setContentText("Watching the cells this phone can see")
             .setOngoing(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .build()

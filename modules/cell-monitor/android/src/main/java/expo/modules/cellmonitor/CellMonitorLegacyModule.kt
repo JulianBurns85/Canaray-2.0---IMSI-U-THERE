@@ -1,11 +1,11 @@
 package expo.modules.cellmonitor
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
-import android.content.Intent
-import android.os.Build
 import androidx.core.content.ContextCompat
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.Promise
@@ -110,9 +110,17 @@ class CellMonitorLegacyModule(reactContext: ReactApplicationContext) :
     }
 
     @ReactMethod
-    fun showThreatOverlay(confidence: Double, detectors: String, promise: Promise) {
-        try { getOrCreateOverlay().showThreatOverlay(confidence.toFloat(), detectors); promise.resolve(null) }
+    fun showStatusOverlay(label: String, summary: String, promise: Promise) {
+        try { getOrCreateOverlay().showStatusOverlay(label, summary); promise.resolve(null) }
         catch (e: Exception) { promise.reject("ERR", e) }
+    }
+
+    @ReactMethod
+    fun showThreatOverlay(confidence: Double, detectors: String, promise: Promise) {
+        try {
+            getOrCreateOverlay().showStatusOverlay("Review", detectors.ifBlank { "A scan needs a closer look." })
+            promise.resolve(null)
+        } catch (e: Exception) { promise.reject("ERR", e) }
     }
 
     @ReactMethod
@@ -161,9 +169,7 @@ class CellMonitorLegacyModule(reactContext: ReactApplicationContext) :
     }
 
     private fun getOrCreateOverlay(): OverlayService {
-        return overlayService ?: OverlayService(reactApplicationContext) { name, data ->
-            sendEvent(name, data)
-        }.also { overlayService = it }
+        return overlayService ?: OverlayService(reactApplicationContext).also { overlayService = it }
     }
 
     @ReactMethod fun addListener(eventName: String) {}

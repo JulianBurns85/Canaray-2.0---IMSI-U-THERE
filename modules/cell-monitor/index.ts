@@ -1,77 +1,115 @@
-/**
- * index.ts — cell-monitor module public JS interface (v3.0 legacy NativeModule)
- */
-
-import { NativeModules, NativeEventEmitter } from 'react-native';
+import { requireOptionalNativeModule } from "expo";
+import { PermissionsAndroid, Platform } from "react-native";
 
 import type {
   NativeCellInfo,
   CellInfoUpdateEvent,
   NativeShannonEvent,
-  NativeThreatEvent,
   CallStateEvent,
-  OverlayActionEvent,
-} from './src/CellMonitor.types';
+} from "./src/CellMonitor.types";
 
 export type {
   NativeCellInfo,
   CellInfoUpdateEvent,
   NativeShannonEvent,
-  NativeThreatEvent,
   CallStateEvent,
-  OverlayActionEvent,
-} from './src/CellMonitor.types';
+} from "./src/CellMonitor.types";
 
-const CellMonitor = NativeModules.CellMonitor;
+type CellMonitorNative = {
+  startMonitoring(): Promise<boolean>;
+  stopMonitoring(): Promise<void>;
+  triggerImmediateScan(): Promise<CellInfoUpdateEvent>;
+  startShannonStream(): Promise<void>;
+  stopShannonStream(): Promise<void>;
+  startCallMonitoring(): Promise<void>;
+  stopCallMonitoring(): Promise<void>;
+  getCurrentCallState(): Promise<number>;
+  showClearOverlay(): Promise<void>;
+  showStatusOverlay(label: string, summary: string): Promise<void>;
+  dismissOverlay(): Promise<void>;
+  isOverlayPermissionGranted(): Promise<boolean>;
+  isReadLogsGranted(): Promise<boolean>;
+  requestTier1Permissions(): Promise<boolean>;
+  addListener(eventName: string, listener: (event: never) => void): { remove: () => void };
+};
 
-if (!CellMonitor) {
-  console.error('[cell-monitor] Native module CellMonitor is null — not registered.');
-}
+// Expo SDK 56 registers this as an Expo module, not on NativeModules.
+const CellMonitor = requireOptionalNativeModule<CellMonitorNative>("CellMonitor");
 
-const emitter = CellMonitor ? new NativeEventEmitter(CellMonitor) : null;
+const missing = async () => {
+  throw new Error("CellMonitor native module is not available.");
+};
 
-// ── Tier 1: CellInfo ──────────────────────────────────────────────────
-export const startMonitoring = (): Promise<boolean> => CellMonitor.startMonitoring();
-export const stopMonitoring = (): Promise<void> => CellMonitor.stopMonitoring();
-export const triggerImmediateScan = (): Promise<void> => CellMonitor.triggerImmediateScan();
+export const startMonitoring = (): Promise<boolean> =>
+  CellMonitor ? CellMonitor.startMonitoring() : missing();
+export const stopMonitoring = (): Promise<void> =>
+  CellMonitor ? CellMonitor.stopMonitoring() : Promise.resolve();
+export const triggerImmediateScan = (): Promise<CellInfoUpdateEvent> =>
+  CellMonitor ? CellMonitor.triggerImmediateScan() : missing();
 
-// ── Tier 2: Shannon ───────────────────────────────────────────────────
-export const startShannonStream = (): Promise<void> => CellMonitor.startShannonStream();
-export const stopShannonStream = (): Promise<void> => CellMonitor.stopShannonStream();
+export const startShannonStream = (): Promise<void> =>
+  CellMonitor ? CellMonitor.startShannonStream() : Promise.resolve();
+export const stopShannonStream = (): Promise<void> =>
+  CellMonitor ? CellMonitor.stopShannonStream() : Promise.resolve();
 
-// ── Call state ────────────────────────────────────────────────────────
-export const startCallMonitoring = (): Promise<void> => CellMonitor.startCallMonitoring();
-export const stopCallMonitoring = (): Promise<void> => CellMonitor.stopCallMonitoring();
-export const getCurrentCallState = (): Promise<number> => CellMonitor.getCurrentCallState();
+export const startCallMonitoring = (): Promise<void> =>
+  CellMonitor ? CellMonitor.startCallMonitoring() : Promise.resolve();
+export const stopCallMonitoring = (): Promise<void> =>
+  CellMonitor ? CellMonitor.stopCallMonitoring() : Promise.resolve();
+export const getCurrentCallState = (): Promise<number> =>
+  CellMonitor ? CellMonitor.getCurrentCallState() : Promise.resolve(0);
 
 export const CALL_STATE_IDLE = 0;
 export const CALL_STATE_RINGING = 1;
 export const CALL_STATE_OFFHOOK = 2;
 
-// ── Overlay ───────────────────────────────────────────────────────────
-export const showClearOverlay = (): Promise<void> => CellMonitor.showClearOverlay();
-export const showThreatOverlay = (confidence: number, detectors: string): Promise<void> =>
-  CellMonitor.showThreatOverlay(confidence, detectors);
-export const dismissOverlay = (): Promise<void> => CellMonitor.dismissOverlay();
+export const showClearOverlay = (): Promise<void> =>
+  CellMonitor ? CellMonitor.showClearOverlay() : Promise.resolve();
+export const showStatusOverlay = (label: string, summary: string): Promise<void> =>
+  CellMonitor ? CellMonitor.showStatusOverlay(label, summary) : Promise.resolve();
+export const dismissOverlay = (): Promise<void> =>
+  CellMonitor ? CellMonitor.dismissOverlay() : Promise.resolve();
 export const isOverlayPermissionGranted = (): Promise<boolean> =>
-  CellMonitor.isOverlayPermissionGranted();
+  CellMonitor ? CellMonitor.isOverlayPermissionGranted() : Promise.resolve(false);
 
-// ── Permissions ───────────────────────────────────────────────────────
-export const isReadLogsGranted = (): Promise<boolean> => CellMonitor.isReadLogsGranted();
-export const requestTier1Permissions = (): Promise<boolean> => CellMonitor.requestTier1Permissions();
+export const isReadLogsGranted = (): Promise<boolean> =>
+  CellMonitor ? CellMonitor.isReadLogsGranted() : Promise.resolve(false);
 
-// ── Event listeners ───────────────────────────────────────────────────
+const tier1Permissions = () => [
+  PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION,
+  PermissionsAndroid.PERMISSIONS.ACCESS_COARSE_LOCATION,
+  PermissionsAndroid.PERMISSIONS.READ_PHONE_STATE,
+];
+
+export const checkTier1Permissions = async (): Promise<boolean> => {
+  if (Platform.OS !== "android") return false;
+  const locationGranted = await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION);
+  const phoneGranted = await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.READ_PHONE_STATE);
+  return locationGranted && phoneGranted;
+};
+
+export const requestTier1Permissions = async (): Promise<boolean> => {
+  if (Platform.OS !== "android") return false;
+  if (await checkTier1Permissions()) {
+    if (typeof Platform.Version === "number" && Platform.Version >= 33) {
+      await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS);
+    }
+    return true;
+  }
+
+  const wanted = [...tier1Permissions()];
+  if (typeof Platform.Version === "number" && Platform.Version >= 33) {
+    wanted.push(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS);
+  }
+  await PermissionsAndroid.requestMultiple(wanted);
+  return checkTier1Permissions();
+};
+
 export const addCellInfoListener = (listener: (event: CellInfoUpdateEvent) => void) =>
-  emitter?.addListener('onCellInfoUpdate', listener) ?? { remove: () => {} };
+  CellMonitor?.addListener("onCellInfoUpdate", listener as (event: never) => void) ?? { remove: () => {} };
 
 export const addShannonEventListener = (listener: (event: NativeShannonEvent) => void) =>
-  emitter?.addListener('onShannonEvent', listener) ?? { remove: () => {} };
-
-export const addThreatListener = (listener: (event: NativeThreatEvent) => void) =>
-  emitter?.addListener('onThreatDetected', listener) ?? { remove: () => {} };
+  CellMonitor?.addListener("onShannonEvent", listener as (event: never) => void) ?? { remove: () => {} };
 
 export const addCallStateListener = (listener: (event: CallStateEvent) => void) =>
-  emitter?.addListener('onCallStateChange', listener) ?? { remove: () => {} };
-
-export const addOverlayActionListener = (listener: (event: OverlayActionEvent) => void) =>
-  emitter?.addListener('onOverlayAction', listener) ?? { remove: () => {} };
+  CellMonitor?.addListener("onCallStateChange", listener as (event: never) => void) ?? { remove: () => {} };

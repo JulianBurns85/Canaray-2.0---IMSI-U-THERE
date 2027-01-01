@@ -1,62 +1,41 @@
-/**
- * CellMonitor.types.ts — Types shared between native module and JS layer
- */
-
 /** Raw cell info emitted by Tier 1 (CellInfoService.kt) */
 export interface NativeCellInfo {
-  type: 'LTE' | 'NR' | 'WCDMA' | 'GSM';
+  type: "LTE" | "NR" | "WCDMA" | "GSM";
   cid: number;
-  pci: number;
+  pci?: number;
   tac: number;
   mcc: string;
   mnc: string;
-  earfcn: number;
-  rsrp: number;       // dBm
-  rsrq: number;       // dB
+  earfcn?: number;
+  rsrp?: number;
+  rsrq?: number;
   registered: boolean;
-  timestamp: number;  // epoch ms
+  timestamp: number;
 }
 
-/** Event payload for onCellInfoUpdate */
 export interface CellInfoUpdateEvent {
-  cells: NativeCellInfo[];
+  cells?: NativeCellInfo[];
+  cell_count?: number;
+  error?: string;
+  [key: string]: unknown;
 }
 
-/** Raw Shannon logcat event emitted by Tier 2 (ShannonLogcatService.kt) */
+/** Shannon note emitted by Tier 2. Raw log lines are not included. */
 export interface NativeShannonEvent {
-  raw_line: string;
-  cid?: number;
-  enb_id?: number;
-  event_type?: string;
-  threat: boolean;
+  kind: "identity-request" | "cipher-downgrade" | "null-cipher" | "note";
+  detail: string;
   timestamp: number;
   tier: 2;
-}
-
-/** Generic threat alert from either tier */
-export interface NativeThreatEvent {
-  tier: 1 | 2;
-  cid?: number;
-  tac?: number;
-  confidence: number;
-  detector: string;
-  timestamp: number;
 }
 
 export type CellMonitorEventMap = {
   onCellInfoUpdate: CellInfoUpdateEvent;
   onShannonEvent: NativeShannonEvent;
-  onThreatDetected: NativeThreatEvent;
+  onCallStateChange: CallStateEvent;
 };
-/** Event payload for onCallStateChange */
+
 export interface CallStateEvent {
   call_state: number;
-  state: number;       // 0 = idle, 1 = ringing, 2 = offhook
-  timestamp: number;
-}
-
-/** Event payload for onOverlayAction */
-export interface OverlayActionEvent {
-  action: string;
+  state: number;
   timestamp: number;
 }
