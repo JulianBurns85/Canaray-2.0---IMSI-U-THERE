@@ -1,9 +1,13 @@
 package expo.modules.cellmonitor
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
+import android.location.LocationManager
 import android.os.Build
 import android.os.Bundle
 import android.telephony.CellInfo
+import androidx.core.content.ContextCompat
 import android.telephony.CellInfoGsm
 import android.telephony.CellInfoLte
 import android.telephony.CellInfoNr
@@ -49,20 +53,33 @@ class CellInfoService(
 
     fun readOnce() {
         CoroutineScope(Dispatchers.IO).launch {
-            try { emitCells() } catch (_: Exception) {}
+            try {
+                onEvent("onCellInfoUpdate", readSnapshot())
+            } catch (error: Exception) {
+                onEvent(
+                    "onCellInfoUpdate",
+                    Bundle().apply {
+                        putInt("cell_count", 0)
+                        putString("error", error.message ?: "The phone scan could not be read.")
+                    },
+                )
+            }
         }
     }
 
-    private suspend fun emitCells() {
+    fun readSnapshot(): Bundle {
         val result = readCellInfo()
-        val bundle = Bundle().apply {
+        return Bundle().apply {
             putInt("cell_count", result.cells.size)
             result.cells.forEachIndexed { i, cell ->
                 putBundle("cell_$i", cell)
             }
             if (result.error != null) putString("error", result.error)
         }
-        onEvent("onCellInfoUpdate", bundle)
+    }
+
+    private suspend fun emitCells() {
+        onEvent("onCellInfoUpdate", readSnapshot())
     }
 
     private data class ReadResult(val cells: List<Bundle>, val error: String?)
@@ -70,6 +87,25 @@ class CellInfoService(
     private fun readCellInfo(): ReadResult {
         val tm = context.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
             ?: return ReadResult(emptyList(), "The phone radio is not available.")
+
+        val fineLocation = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.ACCESS_FINE_LOCATION,
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!fineLocation) {
+            return ReadResult(emptyList(), "Cell reads need precise location permission. GPS is not stored.")
+        }
+
+        val locationManager = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+        val locationOn = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            locationManager?.isLocationEnabled == true
+        } else {
+            locationManager?.isProviderEnabled(LocationManager.GPS_PROVIDER) == true ||
+                locationManager?.isProviderEnabled(LocationManager.NETWORK_PROVIDER) == true
+        }
+        if (!locationOn) {
+            return ReadResult(emptyList(), "Turn on Location so Android will share the cell list. Canary does not store GPS.")
+        }
 
         val raw = try {
             tm.allCellInfo ?: emptyList()

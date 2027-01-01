@@ -18,7 +18,7 @@ export type {
 type CellMonitorNative = {
   startMonitoring(): Promise<boolean>;
   stopMonitoring(): Promise<void>;
-  triggerImmediateScan(): Promise<void>;
+  triggerImmediateScan(): Promise<CellInfoUpdateEvent>;
   startShannonStream(): Promise<void>;
   stopShannonStream(): Promise<void>;
   startCallMonitoring(): Promise<void>;
@@ -44,7 +44,7 @@ export const startMonitoring = (): Promise<boolean> =>
   CellMonitor ? CellMonitor.startMonitoring() : missing();
 export const stopMonitoring = (): Promise<void> =>
   CellMonitor ? CellMonitor.stopMonitoring() : Promise.resolve();
-export const triggerImmediateScan = (): Promise<void> =>
+export const triggerImmediateScan = (): Promise<CellInfoUpdateEvent> =>
   CellMonitor ? CellMonitor.triggerImmediateScan() : missing();
 
 export const startShannonStream = (): Promise<void> =>
@@ -83,9 +83,7 @@ const tier1Permissions = () => [
 
 export const checkTier1Permissions = async (): Promise<boolean> => {
   if (Platform.OS !== "android") return false;
-  const locationGranted =
-    (await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION)) ||
-    (await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.ACCESS_COARSE_LOCATION));
+  const locationGranted = await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION);
   const phoneGranted = await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.READ_PHONE_STATE);
   return locationGranted && phoneGranted;
 };

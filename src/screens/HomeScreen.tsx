@@ -86,6 +86,7 @@ export default function HomeScreen() {
           <Text style={styles.sub}>
             Last scan {lastScanTime ? lastScanTime.toLocaleTimeString("en-AU") : "—"}
           </Text>
+          {scanError ? <Text style={styles.sub}>{scanError}</Text> : null}
         </View>
 
         {!permissionGranted && (

@@ -33,6 +33,7 @@ import {
 } from "cell-monitor";
 
 import type { Assessment, FindingReview, Snapshot } from "../lib/engine/types";
+import type { CellInfoUpdateEvent } from "../../modules/cell-monitor/src/CellMonitor.types";
 import { chartFromTimeline } from "../lib/evidence";
 import {
   emptyMemory,
@@ -140,6 +141,19 @@ export function CanaryProvider({ children }: { children: React.ReactNode }) {
     [overlayAvailable, persist],
   );
 
+  const applyCellEvent = useCallback(
+    (event: CellInfoUpdateEvent) => {
+      try {
+        const next = snapshotFromCellEvent(event);
+        void applyScan(next);
+      } catch (error) {
+        const message = error instanceof ScanError ? error.message : "The phone scan could not be read.";
+        setScanError(message);
+      }
+    },
+    [applyScan],
+  );
+
   useEffect(() => {
     let mounted = true;
     const boot = async () => {
@@ -165,13 +179,7 @@ export function CanaryProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!ready) return;
     const cellSub = addCellInfoListener((event) => {
-      try {
-        const next = snapshotFromCellEvent(event);
-        void applyScan(next);
-      } catch (error) {
-        const message = error instanceof ScanError ? error.message : "The phone scan could not be read.";
-        setScanError(message);
-      }
+      applyCellEvent(event);
     });
     const shannonSub = addShannonEventListener((event) => {
       const note = basebandFromShannon(event);
@@ -198,7 +206,7 @@ export function CanaryProvider({ children }: { children: React.ReactNode }) {
           setTier2Active(true);
         }
         setOverlayAvailable(await isOverlayPermissionGranted());
-        await triggerImmediateScan();
+        applyCellEvent(await triggerImmediateScan());
       } catch (error) {
         setScanError(error instanceof Error ? error.message : "Monitoring could not start.");
       }
@@ -214,7 +222,7 @@ export function CanaryProvider({ children }: { children: React.ReactNode }) {
         try {
           await startMonitoring();
           await startCallMonitoring();
-          await triggerImmediateScan();
+          applyCellEvent(await triggerImmediateScan());
         } catch (error) {
           setScanError(error instanceof Error ? error.message : "Monitoring could not start.");
         }
@@ -230,7 +238,7 @@ export function CanaryProvider({ children }: { children: React.ReactNode }) {
       void stopShannonStream();
       void stopCallMonitoring();
     };
-  }, [ready, applyScan]);
+  }, [ready, applyScan, applyCellEvent]);
 
   const requestPermissions = useCallback(async () => {
     const granted = await requestTier1Permissions();
@@ -238,18 +246,18 @@ export function CanaryProvider({ children }: { children: React.ReactNode }) {
     if (granted) {
       setScanError(null);
       await startMonitoring();
-      await triggerImmediateScan();
+      applyCellEvent(await triggerImmediateScan());
     }
     return granted;
   }, []);
 
   const scanNow = useCallback(async () => {
     try {
-      await triggerImmediateScan();
+      applyCellEvent(await triggerImmediateScan());
     } catch (error) {
       setScanError(error instanceof Error ? error.message : "The scan could not start.");
     }
-  }, []);
+  }, [applyCellEvent]);
 
   const enableTier2 = useCallback(async () => {
     const granted = await isReadLogsGranted();

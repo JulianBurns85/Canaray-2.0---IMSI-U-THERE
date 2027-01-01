@@ -6,6 +6,8 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import androidx.core.content.ContextCompat
 import expo.modules.kotlin.exception.Exceptions
@@ -20,6 +22,8 @@ class CellMonitorModule : Module() {
 
     private val reactContext
         get() = appContext.reactContext ?: throw Exceptions.ReactContextLost()
+
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     override fun definition() = ModuleDefinition {
         Name("CellMonitor")
@@ -51,7 +55,7 @@ class CellMonitorModule : Module() {
         }
 
         AsyncFunction("triggerImmediateScan") {
-            CellInfoService(reactContext) { name, data -> emit(name, data) }.readOnce()
+            bundleToMap(CellInfoService(reactContext) { name, data -> emit(name, data) }.readSnapshot())
         }
 
         AsyncFunction("startShannonStream") {
@@ -147,7 +151,12 @@ class CellMonitorModule : Module() {
     }
 
     private fun emit(name: String, data: Bundle) {
-        sendEvent(name, bundleToMap(data))
+        val payload = bundleToMap(data)
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            sendEvent(name, payload)
+        } else {
+            mainHandler.post { sendEvent(name, payload) }
+        }
     }
 
     private fun stopAll() {
