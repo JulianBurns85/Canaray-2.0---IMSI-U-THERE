@@ -1,6 +1,43 @@
 import { cellKey } from "./engine/baseline";
 import type { StoredFinding, TimelineScan } from "./engine/types";
 
+const CASE_TIME_ZONE = "Australia/Sydney";
+
+export function formatCaseTimestamp(value: string | Date): string {
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) return typeof value === "string" ? value : "";
+
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("en-CA", {
+      timeZone: CASE_TIME_ZONE,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hourCycle: "h23",
+    })
+      .formatToParts(date)
+      .map((part) => [part.type, part.value]),
+  );
+  const millis = String(date.getMilliseconds()).padStart(3, "0");
+  return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}:${parts.second}.${millis}${sydneyOffset(date)}`;
+}
+
+function sydneyOffset(date: Date): string {
+  const zone =
+    new Intl.DateTimeFormat("en-US", {
+      timeZone: CASE_TIME_ZONE,
+      timeZoneName: "shortOffset",
+    })
+      .formatToParts(date)
+      .find((part) => part.type === "timeZoneName")?.value ?? "GMT+11";
+  const match = zone.match(/GMT([+-])(\d{1,2})(?::?(\d{2}))?/);
+  if (!match) return "+11:00";
+  return `${match[1]}${match[2].padStart(2, "0")}:${match[3] ?? "00"}`;
+}
+
 function servingKey(scan: TimelineScan): string | null {
   const serving = scan.snapshot.cells.find((cell) => cell.serving);
   return serving ? cellKey(serving) : null;
@@ -35,7 +72,9 @@ export function timeEvidence(timeline: TimelineScan[], finding: StoredFinding): 
     const first = timeline[episode.start]?.snapshot.capturedAt;
     const last = timeline[episode.end]?.snapshot.capturedAt;
     lines.push(`Stayed as the serving cell for ${scans} saved scan${scans === 1 ? "" : "s"}.`);
-    if (first && last) lines.push(`Serving from ${first} to ${last}.`);
+    if (first && last) {
+      lines.push(`Serving from ${formatCaseTimestamp(first)} to ${formatCaseTimestamp(last)}.`);
+    }
   }
 
   lines.push(
@@ -75,10 +114,19 @@ export function caseFile(
   scans: TimelineScan[];
 } {
   return {
-    exportedAt: new Date().toISOString(),
-    finding,
+    exportedAt: formatCaseTimestamp(new Date()),
+    finding: {
+      ...finding,
+      capturedAt: formatCaseTimestamp(finding.capturedAt),
+    },
     timeEvidence: timeEvidence(timeline, finding),
-    scans: scansAround(timeline, finding.snapshotId),
+    scans: scansAround(timeline, finding.snapshotId).map((scan) => ({
+      ...scan,
+      snapshot: {
+        ...scan.snapshot,
+        capturedAt: formatCaseTimestamp(scan.snapshot.capturedAt),
+      },
+    })),
   };
 }
 

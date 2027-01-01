@@ -1,8 +1,0 @@
-Parser fixture only. These cell identities are invented for the dumpsys parser test. They are not measurements from the home lab.
-
-Phone Id=0
-mCellInfo=[
-  CellInfoLte:{mRegistered=YES mTimeStamp=1 CellIdentityLte:{ mMcc=001 mMnc=01 mAlphaLong=Fixture mCi=91001001 mPci=11 mTac=1001 mEarfcn=1300 } CellSignalStrengthLte:{ rssi=-51 rsrp=-91 rsrq=-10 }},
-  CellInfoLte:{mRegistered=NO mTimeStamp=1 CellIdentityLte:{ mMcc=001 mMnc=01 mCi=91001002 mPci=12 mTac=1001 mEarfcn=1300 } CellSignalStrengthLte:{ rsrp=-101 rsrq=-12 }},
-  CellInfoNr:{ mRegistered=NO CellIdentityNr:{ mMcc = 001 mMnc = 01 mNci = 910021003 mPci = 44 mTac = 1001 mNrArfcn = 627264 } CellSignalStrengthNr:{ ssRsrp = -98 ssRsrq = -11 }}
-]

@@ -6,7 +6,7 @@ import { parseObservationImport } from "./parse";
 import { scenarioSnapshot } from "../scenarios";
 import type { Baseline, Snapshot } from "./types";
 
-function learnHome(count = 6): Baseline {
+function learnHome(count = 4): Baseline {
   let baseline = emptyBaseline();
   for (let tick = 0; tick < count; tick += 1) {
     const snap = scenarioSnapshot("home", tick);
@@ -83,7 +83,7 @@ describe("canary detection", () => {
     assert.equal(assessment.level, "alert");
   });
 
-  it("drops the live badge after the first downgrade scan while the stored finding stays an alert", () => {
+  it("keeps the live badge on alert while the downgrade serving cell remains", () => {
     const baseline = learnHome();
     const first = assess(
       scenarioSnapshot("downgrade", 1),
@@ -99,11 +99,8 @@ describe("canary detection", () => {
     );
     assert.equal(first.level, "alert");
     assert.ok(first.findings.some((item) => item.code === "rat-downgrade" && item.level === "alert"));
-    assert.equal(
-      second.findings.some((item) => item.code === "rat-downgrade"),
-      false,
-    );
-    assert.equal(second.level, "elevated");
+    assert.ok(second.findings.some((item) => item.code === "rat-downgrade" && item.level === "alert"));
+    assert.equal(second.level, "alert");
   });
 
   it("does not treat a strong known cell as an alert by itself", () => {

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { cellKey } from "./engine/baseline";
 import { scenarioSnapshot } from "./scenarios";
-import { caseFile, chartFromTimeline, scansAround, timeEvidence } from "./evidence";
+import { caseFile, chartFromTimeline, formatCaseTimestamp, scansAround, timeEvidence } from "./evidence";
 import type { StoredFinding, TimelineScan } from "./engine/types";
 
 function scan(
@@ -83,8 +83,13 @@ describe("time evidence", () => {
     assert.equal(exported.finding.review, "travel");
     assert.ok(exported.scans.length >= 1);
     const evidence = exported.timeEvidence.join(" ");
-    assert.match(evidence, /2026-12-21T01:00:\d\d\.000Z/);
+    assert.match(evidence, /2026-12-21T12:00:\d\d\.000\+11:00/);
+    assert.doesNotMatch(evidence, /2026-12-21T01:00:\d\d\.000Z/);
     assert.doesNotMatch(evidence, /21 Dec/);
+    assert.match(exported.exportedAt, /\+11:00$/);
+    assert.equal(exported.finding.capturedAt, formatCaseTimestamp(timeline[2].snapshot.capturedAt));
+    assert.match(exported.scans[0]?.snapshot.capturedAt ?? "", /\+11:00$/);
+    assert.doesNotMatch(exported.scans[0]?.snapshot.capturedAt ?? "", /Z$/);
   });
 
   it("marks a handover on the signal history", () => {

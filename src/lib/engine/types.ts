@@ -53,6 +53,7 @@ export type Assessment = {
   level: Level;
   findings: Finding[];
   serving: Cell | null;
+  reason?: string;
 };
 
 export type CellMemory = {

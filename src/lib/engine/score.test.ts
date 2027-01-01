@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { emptyBaseline, learn } from "./baseline";
-import { scoreHomeScan } from "./score";
+import { knownCellHoldReason, scoreHomeScan } from "./score";
 import { scenarioSnapshot } from "../scenarios";
 import type { Place, Snapshot } from "./types";
 
@@ -27,7 +27,7 @@ describe("home-lab score gate", () => {
 
   it("scores a scan only after the home-lab baseline is loaded", () => {
     let baseline = emptyBaseline();
-    for (let tick = 0; tick < 6; tick += 1) baseline = learn(baseline, scenarioSnapshot("home", tick));
+    for (let tick = 0; tick < 4; tick += 1) baseline = learn(baseline, scenarioSnapshot("home", tick));
     const place = homePlace(baseline, true);
     const result = scoreHomeScan(scenarioSnapshot("home", 8), place, scenarioSnapshot("home", 7), {
       cellIds: [],
@@ -36,7 +36,14 @@ describe("home-lab score gate", () => {
 
     assert.equal(result.scored, true);
     assert.equal(result.assessment?.level, "clear");
-    assert.equal(result.baseline.snapshotCount, 7);
+    assert.equal(result.baseline.snapshotCount, 5);
+  });
+
+  it("treats four home-lab scans as a ready baseline", () => {
+    const place = homeLabPlace();
+    assert.equal(place.baseline.snapshotCount, 4);
+    assert.equal(place.baseline.ready, true);
+    assert.equal(place.labLoaded, true);
   });
 });
 
@@ -46,8 +53,6 @@ function homeLabPlace(): Place {
     [-103, -6],
     [-101, -6],
     [-101, -7],
-    [-101, -7],
-    [-103, -7],
   ] as const;
   let baseline = emptyBaseline();
   for (const [rsrp, rsrq] of scans) {
@@ -107,6 +112,35 @@ describe("home-lab signal hold", () => {
     });
     assert.equal(result.scored, true);
     assert.equal(result.assessment?.level, "clear");
+  });
+
+  it("holds one odd reading on the known cell", () => {
+    const place = homeLabPlace();
+    const result = scoreHomeScan(servingScan(143653919, -103, -8), place, null, {
+      cellIds: [],
+      siteIds: [],
+    });
+    assert.equal(result.scored, true);
+    assert.equal(result.assessment?.level, "hold");
+    assert.notEqual(result.assessment?.level, "clear");
+    assert.match(result.assessment?.reason ?? "", /RSRQ -8 dB sits outside the learned range of -7 to -6 dB/);
+    assert.match(result.assessment?.reason ?? "", /one odd poll on the known cell, not a new cell/);
+  });
+
+  it("explains a weak RSRP hold on the known cell", () => {
+    const place = homeLabPlace();
+    const result = scoreHomeScan(servingScan(143653919, -107, -7), place, null, {
+      cellIds: [],
+      siteIds: [],
+    });
+    assert.equal(result.scored, true);
+    assert.equal(result.assessment?.level, "hold");
+    assert.match(result.assessment?.reason ?? "", /RSRP -107 dBm sits outside the learned range of -105 to -101 dBm/);
+    assert.match(result.assessment?.reason ?? "", /one odd poll on the known cell, not a new cell/);
+    assert.equal(
+      knownCellHoldReason(place.baseline, result.assessment!.serving!, "odd"),
+      result.assessment?.reason,
+    );
   });
 
   it("holds one strong reading on the known cell", () => {

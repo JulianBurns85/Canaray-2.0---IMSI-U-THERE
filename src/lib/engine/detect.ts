@@ -177,11 +177,20 @@ export function assess(
   }
 
   const previousServing = previous ? servingCell(previous) : null;
+  const servingOlder = serving?.rat === "GSM" || serving?.rat === "WCDMA";
+  const previousNewer =
+    previousServing?.rat === "NR" || previousServing?.rat === "LTE";
+  const stayedOnOlderCell =
+    Boolean(previousServing && serving && servingOlder) &&
+    previousServing?.rat === serving?.rat &&
+    previousServing?.cellId === serving?.cellId;
+  const placeLearnedOlderRat = Object.keys(baseline.cells).some(
+    (key) => key.startsWith("GSM:") || key.startsWith("WCDMA:"),
+  );
   if (
-    previousServing &&
     serving &&
-    (previousServing.rat === "NR" || previousServing.rat === "LTE") &&
-    (serving.rat === "GSM" || serving.rat === "WCDMA")
+    servingOlder &&
+    (previousNewer || (stayedOnOlderCell && !placeLearnedOlderRat))
   ) {
     const unknown = baseline.ready && !isKnownCell(baseline, serving);
     findings.push(
@@ -192,7 +201,9 @@ export function assess(
         detail:
           "The serving radio fell from LTE or 5G to 3G or 2G. Coverage gaps do this too. A sudden downgrade onto an unfamiliar cell is the combination worth keeping.",
         evidence: [
-          `Previously ${formatCell(previousServing)}`,
+          previousServing
+            ? `Previously ${formatCell(previousServing)}`
+            : "Previous serving radio was LTE or 5G",
           `Now ${formatCell(serving)}`,
         ],
         cellKey: cellKey(serving),

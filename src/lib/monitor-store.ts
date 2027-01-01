@@ -13,9 +13,14 @@ import type {
 } from "./engine/types";
 import { emptyPlaceBook } from "./places";
 
-const KEY = "canary-monitor-v1";
-const TIMELINE_LIMIT = 200;
+export const KEY = "canary-monitor-v1";
+export const TIMELINE_LIMIT = 200;
 const FINDING_LIMIT = 100;
+
+export type KeyValueStore = {
+  getItem(key: string): Promise<string | null>;
+  setItem(key: string, value: string): Promise<void>;
+};
 
 export type MonitorMemory = {
   places: PlaceBook;
@@ -164,11 +169,9 @@ function readFindings(value: unknown): StoredFinding[] {
   });
 }
 
-export function loadMemory(): MonitorMemory {
-  if (typeof window === "undefined") return emptyMemory();
+export function parseMemory(raw: string | null): MonitorMemory {
+  if (!raw) return emptyMemory();
   try {
-    const raw = window.localStorage.getItem(KEY);
-    if (!raw) return emptyMemory();
     const parsed = JSON.parse(raw) as Record<string, unknown>;
     return {
       places: readPlaces(parsed),
@@ -183,16 +186,23 @@ export function loadMemory(): MonitorMemory {
   }
 }
 
-export function saveMemory(memory: MonitorMemory): void {
-  window.localStorage.setItem(
-    KEY,
-    JSON.stringify({
-      places: memory.places,
-      timeline: memory.timeline.slice(-TIMELINE_LIMIT),
-      findings: memory.findings.slice(0, FINDING_LIMIT),
-      watchlist: memory.watchlist,
-    }),
-  );
+export function serializeMemory(memory: MonitorMemory): string {
+  return JSON.stringify({
+    places: memory.places,
+    timeline: memory.timeline.slice(-TIMELINE_LIMIT),
+    findings: memory.findings.slice(0, FINDING_LIMIT),
+    watchlist: memory.watchlist,
+  });
 }
 
-export { TIMELINE_LIMIT };
+export async function loadMemory(store: KeyValueStore): Promise<MonitorMemory> {
+  try {
+    return parseMemory(await store.getItem(KEY));
+  } catch {
+    return emptyMemory();
+  }
+}
+
+export async function saveMemory(store: KeyValueStore, memory: MonitorMemory): Promise<void> {
+  await store.setItem(KEY, serializeMemory(memory));
+}

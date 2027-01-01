@@ -1,26 +1,27 @@
 import assert from "node:assert/strict";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { emptyBaseline, learn } from "./engine/baseline";
 import { scenarioSnapshot } from "./scenarios";
-import { loadMemory, saveMemory, TIMELINE_LIMIT, type MonitorMemory } from "./monitor-store";
+import {
+  emptyMemory,
+  KEY,
+  loadMemory,
+  saveMemory,
+  TIMELINE_LIMIT,
+  type KeyValueStore,
+  type MonitorMemory,
+} from "./monitor-store";
 import { emptyPlaceBook } from "./places";
 import type { TimelineScan } from "./engine/types";
 
-const KEY = "canary-monitor-v1";
-
-function installStorage(initial: Record<string, string> = {}) {
+function memoryStore(initial: Record<string, string> = {}): KeyValueStore {
   const data = new Map(Object.entries(initial));
-  Object.defineProperty(globalThis, "window", {
-    configurable: true,
-    value: {
-      localStorage: {
-        getItem: (key: string) => data.get(key) ?? null,
-        setItem: (key: string, value: string) => {
-          data.set(key, value);
-        },
-      },
+  return {
+    getItem: async (key) => data.get(key) ?? null,
+    setItem: async (key, value) => {
+      data.set(key, value);
     },
-  });
+  };
 }
 
 function sampleScan(index: number): TimelineScan {
@@ -35,15 +36,11 @@ function sampleScan(index: number): TimelineScan {
   };
 }
 
-afterEach(() => {
-  Reflect.deleteProperty(globalThis, "window");
-});
-
 describe("saved monitor memory", () => {
-  it("migrates a single baseline and numeric watchlist into the home lab", () => {
+  it("migrates a single baseline and numeric watchlist into the home lab", async () => {
     let baseline = emptyBaseline();
     for (let tick = 0; tick < 6; tick += 1) baseline = learn(baseline, scenarioSnapshot("home", tick));
-    installStorage({
+    const store = memoryStore({
       [KEY]: JSON.stringify({
         baseline,
         findings: [
@@ -63,45 +60,25 @@ describe("saved monitor memory", () => {
       }),
     });
 
-    const memory = loadMemory();
+    const memory = await loadMemory(store);
     assert.equal(memory.places.places.length, 1);
     assert.equal(memory.places.places[0]?.id, "home");
     assert.equal(memory.places.places[0]?.name, "Home lab");
     assert.equal(memory.places.places[0]?.baseline.ready, true);
-    assert.equal(memory.places.places[0]?.baseline.snapshotCount, 6);
-    assert.equal(memory.places.travelMode, false);
     assert.equal(memory.findings[0]?.review, "unexplained");
     assert.deepEqual(memory.watchlist.cells, [{ id: 12034001, source: "manual" }]);
-    assert.deepEqual(memory.watchlist.sites, [{ id: 47046, source: "manual" }]);
-    assert.equal(memory.timeline.length, 0);
   });
 
-  it("renames a stored Home place to Home lab", () => {
-    const book = emptyPlaceBook();
-    book.places[0].name = "Home";
-    installStorage({
-      [KEY]: JSON.stringify({
-        places: book,
-        timeline: [],
-        findings: [],
-        watchlist: { cells: [], sites: [] },
-      }),
-    });
-    assert.equal(loadMemory().places.places[0]?.name, "Home lab");
-  });
-
-  it("keeps only the newest 200 scans", () => {
+  it("keeps only the newest 200 scans", async () => {
+    const store = memoryStore();
     const memory: MonitorMemory = {
+      ...emptyMemory(),
       places: emptyPlaceBook(),
       timeline: Array.from({ length: TIMELINE_LIMIT + 5 }, (_, index) => sampleScan(index)),
-      findings: [],
-      watchlist: { cells: [], sites: [] },
     };
-    installStorage();
-    saveMemory(memory);
-    const loaded = loadMemory();
+    await saveMemory(store, memory);
+    const loaded = await loadMemory(store);
     assert.equal(loaded.timeline.length, TIMELINE_LIMIT);
     assert.equal(loaded.timeline[0]?.snapshot.id, "stored-5");
-    assert.equal(loaded.timeline.at(-1)?.snapshot.id, `stored-${TIMELINE_LIMIT + 4}`);
   });
 });

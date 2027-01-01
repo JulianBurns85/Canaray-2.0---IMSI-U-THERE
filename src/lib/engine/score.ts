@@ -40,6 +40,48 @@ function servingOf(snapshot: Snapshot) {
   return snapshot.cells.find((cell) => cell.serving) ?? null;
 }
 
+export function knownCellHoldReason(
+  baseline: Baseline,
+  serving: NonNullable<Assessment["serving"]>,
+  kind: "odd" | "strong" | "spoof" = "odd",
+): string {
+  if (kind === "spoof") {
+    return "This known cell is showing a different operator or tracking area. This is one held poll on the known cell, not a new cell.";
+  }
+
+  const memory = baseline.cells[cellKey(serving)];
+  const outside: string[] = [];
+  if (
+    serving.rsrp !== undefined &&
+    memory?.rsrpMin !== undefined &&
+    memory.rsrpMax !== undefined &&
+    (serving.rsrp < memory.rsrpMin || serving.rsrp > memory.rsrpMax)
+  ) {
+    outside.push(
+      `RSRP ${serving.rsrp} dBm sits outside the learned range of ${memory.rsrpMin} to ${memory.rsrpMax} dBm`,
+    );
+  }
+  if (
+    serving.rsrq !== undefined &&
+    memory?.rsrqMin !== undefined &&
+    memory.rsrqMax !== undefined &&
+    (serving.rsrq < memory.rsrqMin || serving.rsrq > memory.rsrqMax)
+  ) {
+    outside.push(
+      `RSRQ ${serving.rsrq} dB sits outside the learned range of ${memory.rsrqMin} to ${memory.rsrqMax} dB`,
+    );
+  }
+
+  const detail =
+    outside.length > 0
+      ? `${outside.join(". ")}.`
+      : "One reading sat outside the learned range.";
+  if (kind === "strong") {
+    return `${detail} This is one strong poll on the known cell, not a new cell.`;
+  }
+  return `${detail} This is one odd poll on the known cell, not a new cell.`;
+}
+
 function scanMatchesPlace(baseline: Baseline, snapshot: Snapshot): boolean {
   return snapshot.cells.some((cell) => isKnownCell(baseline, cell));
 }
@@ -106,7 +148,15 @@ export function assessHomeScan(
   if (operatorOrAreaChanged) {
     const hold = nextHold(place.hold, "spoof", `${serving.cellId}:${serving.mcc}:${serving.mnc}:${serving.area}`);
     if (hold.polls < HOLD_POLLS_BEFORE_FINDING) {
-      return { assessment: { level: "hold", findings: [], serving }, hold };
+      return {
+        assessment: {
+          level: "hold",
+          findings: [],
+          serving,
+          reason: knownCellHoldReason(baseline, serving, "spoof"),
+        },
+        hold,
+      };
     }
     const finding = holdFinding(
       snapshot,
@@ -125,7 +175,15 @@ export function assessHomeScan(
   if (known && rsrpFarAboveHistory(baseline, serving)) {
     const hold = nextHold(place.hold, "drift", cellKey(serving));
     if (hold.polls < HOLD_POLLS_BEFORE_FINDING) {
-      return { assessment: { level: "hold", findings: [], serving }, hold };
+      return {
+        assessment: {
+          level: "hold",
+          findings: [],
+          serving,
+          reason: knownCellHoldReason(baseline, serving, "strong"),
+        },
+        hold,
+      };
     }
     const memory = baseline.cells[cellKey(serving)];
     const finding = holdFinding(
@@ -206,11 +264,13 @@ export function assessHomeScan(
     };
   }
 
+  const level = base.level === "clear" ? "hold" : base.level;
   return {
     assessment: {
-      level: base.level === "clear" ? "hold" : base.level,
+      level,
       findings: base.findings,
       serving,
+      reason: level === "hold" ? knownCellHoldReason(baseline, serving, "odd") : undefined,
     },
     hold: null,
   };

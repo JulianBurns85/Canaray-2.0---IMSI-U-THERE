@@ -1,6 +1,6 @@
 import type { Baseline, Cell, Snapshot } from "./types";
 
-export const BASELINE_READY_AFTER = 6;
+export const BASELINE_READY_AFTER = 4;
 export const KNOWN_AFTER_SEEN = 3;
 
 export function cellKey(cell: Cell): string {
