@@ -10,19 +10,19 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@react-native-async-storage/async-storage": "3.2.1",
+    "@react-native-async-storage/async-storage": "2.2.0",
     "cell-monitor": "file:./modules/cell-monitor",
     "expo": "~56.0.12",
-    "expo-status-bar": "~58.0.6",
+    "expo-status-bar": "~56.0.4",
     "react": "19.2.3",
-    "react-native": "0.89.1",
+    "react-native": "0.85.3",
     "react-native-safe-area-context": "~5.7.0"
   },
   "devDependencies": {
-    "@types/node": "^26",
+    "@types/node": "^20",
     "@types/react": "~19.2.14",
     "tsx": "^4.23.16",
-    "typescript": "~7.1.2"
+    "typescript": "~6.0.3"
   },
   "overrides": {
     "glob": "15.0.21",

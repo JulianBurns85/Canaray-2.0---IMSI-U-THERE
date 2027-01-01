@@ -1,5 +1,5 @@
 import { requireOptionalNativeModule } from "expo";
-import { PermissionsAndroid, Platform } from "react-native";
+import { PermissionsAndroid, Platform, type Permission } from "react-native";
 
 import type {
   NativeCellInfo,
@@ -97,7 +97,7 @@ export const requestTier1Permissions = async (): Promise<boolean> => {
     return true;
   }
 
-  const wanted = [...tier1Permissions()];
+  const wanted: Permission[] = [...tier1Permissions()];
   if (typeof Platform.Version === "number" && Platform.Version >= 33) {
     wanted.push(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS);
   }
